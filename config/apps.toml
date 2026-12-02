@@ -1,0 +1,27 @@
+[[apps]]
+id = "mirror"
+label = "Display Mirror"
+custom = true
+icon = "assets/icons/display.png"
+exec = "/home/naomi/.local/bin/hdmi-dp-mirror.sh"
+
+[[apps]]
+id = "sysinfo"
+label = "System Info"
+custom = true
+icon = "assets/icons/info.png"
+exec = "fastfetch"
+
+[[apps]]
+id = "dolphin"
+label = "Dolphin"
+custom = false
+icon = "org.kde.dolphin"
+exec = "dolphin"
+
+[[apps]]
+id = "firefox"
+label = "Firefox"
+custom = false
+icon = "firefox"
+exec = "firefox"

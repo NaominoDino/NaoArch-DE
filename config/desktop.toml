@@ -1,0 +1,17 @@
+[desktop]
+name = "NaoArch-DE"
+theme = "dark"
+
+[top_bar]
+enabled = true
+height = 36
+clock_format = "%H:%M"
+battery_device = "BAT0"
+show_battery_icon = true
+show_battery_percent = true
+
+[bottom_bar]
+enabled = true
+height = 60
+icon_size = 36
+spacing = 14
