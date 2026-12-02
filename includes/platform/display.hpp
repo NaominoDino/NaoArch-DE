@@ -9,6 +9,7 @@
 
 #include <cstdint>
 #include <string>
+#include <vector>
 
 namespace nao::platform {
     class DrmDisplay final : public nao::interface::IDisplay {
@@ -23,11 +24,15 @@ namespace nao::platform {
 
         [[nodiscard]] uint32_t width() const noexcept override;
         [[nodiscard]] uint32_t height() const noexcept override;
+        [[nodiscard]] uint32_t refresh_hz() const noexcept override;
+        [[nodiscard]] std::vector<nao::interface::DisplayMode> available_modes() const override;
+        bool set_mode(uint32_t width, uint32_t height, uint32_t refresh_hz) override;
         void present_frame() override;
 
     private:
         void init_drm();
         void init_gbm_and_egl();
+        void recreate_surface_for_mode();
         void cleanup_egl();
         void cleanup_gbm();
         void cleanup_drm();
@@ -37,6 +42,7 @@ namespace nao::platform {
         uint32_t connector_id_ = 0;
         uint32_t crtc_id_ = 0;
         drmModeModeInfo mode_{};
+        std::vector<drmModeModeInfo> connector_modes_;
 
         uint32_t current_fb_id_ = 0;
         gbm_bo* current_bo_ = nullptr;
@@ -47,5 +53,6 @@ namespace nao::platform {
         EGLDisplay egl_display_ = EGL_NO_DISPLAY;
         EGLContext egl_context_ = EGL_NO_CONTEXT;
         EGLSurface egl_surface_ = EGL_NO_SURFACE;
+        EGLConfig egl_config_{};
     };
 } // namespace nao::platform

@@ -1,9 +1,11 @@
 #include "model/shell_layout.hpp"
+#include "compositor/views/settings_window.hpp"
 #include "platform/display.hpp"
 #include "platform/input_handler.hpp"
 #include "platform/power.hpp"
 #include "render/background_renderer.hpp"
 #include "render/cursor_renderer.hpp"
+#include "render/font_atlas.hpp"
 #include "shell/bottom_bar/bottom_bar.hpp"
 #include "shell/bottom_bar/bottom_bar_config_loader.hpp"
 #include "shell/layout.hpp"
@@ -12,6 +14,7 @@
 #include <GLES2/gl2.h>
 #include <linux/input-event-codes.h>
 
+#include <algorithm>
 #include <atomic>
 #include <chrono>
 #include <csignal>
@@ -22,6 +25,10 @@
 #include <string>
 #include <unistd.h>
 #include <vector>
+
+#ifndef NAO_DEFAULT_FONT_PATH
+#define NAO_DEFAULT_FONT_PATH "/usr/share/fonts/TTF/DejaVuSans.ttf"
+#endif
 
 namespace {
 
@@ -62,6 +69,17 @@ std::string find_hovered_slot_id(const std::vector<nao::model::AppSlot>& slots, 
     return {};
 }
 
+nao::model::Rect compute_settings_bounds(int screen_w, int screen_h, const nao::model::BarMetricsConfig& metrics) noexcept {
+    const int win_w = std::min(720, std::max(320, screen_w - 80));
+    const int win_h = std::min(460, std::max(240, screen_h - metrics.top_height - metrics.bottom_height - 60));
+    return nao::model::Rect{
+        (screen_w - win_w) / 2,
+        metrics.top_height + 20,
+        win_w,
+        win_h
+    };
+}
+
 } // namespace
 
 int main() {
@@ -74,12 +92,12 @@ int main() {
         nao::platform::SysfsPowerProvider power("BAT0");
         nao::shell::StandardBarLayoutEngine layout_engine;
 
-        const auto bar_cfg = nao::shell::load_bottom_bar_config("config/bottom_bar.toml");
+        auto bar_cfg = nao::shell::load_bottom_bar_config("config/bottom_bar.toml");
 
-        const int screen_w = static_cast<int>(display.width());
-        const int screen_h = static_cast<int>(display.height());
+        int screen_w = static_cast<int>(display.width());
+        int screen_h = static_cast<int>(display.height());
 
-        const nao::model::BarMetricsConfig metrics{
+        nao::model::BarMetricsConfig metrics{
             .top_enabled = true,
             .top_height = 36,
             .bottom_enabled = bar_cfg.enabled,
@@ -92,15 +110,16 @@ int main() {
             {"mirror", "Display Mirror", "assets/icons/display.png", "/home/naomi/.local/bin/hdmi-dp-mirror.sh", true},
             {"sysinfo", "System Info", "assets/icons/info.png", "fastfetch", true},
             {"dolphin", "Dolphin", "org.kde.dolphin", "dolphin", false},
-            {"firefox", "Firefox", "firefox", "firefox", false}
+            {"firefox", "Firefox", "firefox", "firefox", false},
+            {"settings", "Settings", "preferences-system", "", false}
         };
 
-        const auto layout = layout_engine.compute(screen_w, screen_h, metrics, apps);
+        auto layout = layout_engine.compute(screen_w, screen_h, metrics, apps);
         std::string clock = power.format_clock("%H:%M");
         auto bat = power.read_battery();
 
         std::cout << "NaoArch-DE | Display: " << screen_w << "x" << screen_h
-                  << " | Clock: " << clock << "\n";
+                  << "@" << display.refresh_hz() << "Hz | Clock: " << clock << "\n";
         if (bat.available) {
             std::cout << "Battery: " << bat.capacity << "% (" << bat.status << ")\n";
         } else {
@@ -118,6 +137,13 @@ int main() {
             std::cerr << "Wallpaper load failed: " << ex.what() << "\n";
         }
 
+        auto font_atlas = std::make_shared<nao::render::FontAtlas>(NAO_DEFAULT_FONT_PATH, 16);
+        if (font_atlas->valid()) {
+            std::cout << "Loaded font atlas: " << NAO_DEFAULT_FONT_PATH << "\n";
+        } else {
+            std::cerr << "Font atlas init failed for " << NAO_DEFAULT_FONT_PATH << "\n";
+        }
+
         nao::shell::TopBar top_bar(screen_w, screen_h);
         nao::shell::BottomBar bottom_bar(screen_w, screen_h, apps, bar_cfg);
         nao::render::CursorRenderer cursor(screen_w, screen_h);
@@ -127,17 +153,118 @@ int main() {
 
         std::atomic<bool> needs_redraw{false};
 
+        nao::model::Rect settings_bounds = compute_settings_bounds(screen_w, screen_h, metrics);
+
+        std::cout << "[settings] bounds=(" << settings_bounds.x << "," << settings_bounds.y
+                  << "," << settings_bounds.w << "," << settings_bounds.h << ")\n" << std::flush;
+
+        nao::shell::DisplaySettingsState display_state{
+            display.width(),
+            display.height(),
+            display.refresh_hz(),
+            display.available_modes()
+        };
+
+        nao::shell::SettingsWindow settings_window(
+            settings_bounds,
+            bar_cfg,
+            [&](const nao::shell::BottomBarConfig& updated_cfg) {
+                bar_cfg = updated_cfg;
+                metrics.bottom_enabled = bar_cfg.enabled;
+                metrics.bottom_height = bar_cfg.height;
+                metrics.icon_size = bar_cfg.icon_size;
+                metrics.spacing = bar_cfg.spacing;
+
+                bottom_bar.set_config(bar_cfg);
+                layout = layout_engine.compute(screen_w, screen_h, metrics, apps);
+                input.set_app_slots(layout.app_slots);
+                needs_redraw.store(true, std::memory_order_relaxed);
+            },
+            font_atlas,
+            display_state,
+            [&](const nao::shell::DisplaySettingsState& next_disp) {
+                if (!display.set_mode(next_disp.width, next_disp.height, next_disp.refresh_hz)) {
+                    std::cerr << "[display] set_mode failed for "
+                              << next_disp.width << "x" << next_disp.height
+                              << "@" << next_disp.refresh_hz << "Hz\n" << std::flush;
+                    return;
+                }
+
+                screen_w = static_cast<int>(display.width());
+                screen_h = static_cast<int>(display.height());
+
+                top_bar.set_screen_size(screen_w, screen_h);
+                bottom_bar.set_screen_size(screen_w, screen_h);
+                bottom_bar.set_config(bar_cfg);
+                cursor.set_screen_size(screen_w, screen_h);
+
+                layout = layout_engine.compute(screen_w, screen_h, metrics, apps);
+                input.set_screen_size(screen_w, screen_h);
+                input.set_app_slots(layout.app_slots);
+
+                settings_bounds = compute_settings_bounds(screen_w, screen_h, metrics);
+                settings_window.set_bounds(settings_bounds);
+                settings_window.set_display_state(nao::shell::DisplaySettingsState{
+                    display.width(),
+                    display.height(),
+                    display.refresh_hz(),
+                    display.available_modes()
+                });
+
+                std::cout << "[display] applied " << screen_w << "x" << screen_h
+                          << "@" << display.refresh_hz() << "Hz\n" << std::flush;
+                needs_redraw.store(true, std::memory_order_relaxed);
+            }
+        );
+
         input.set_on_pointer_event([&](const nao::platform::PointerEvent& ev) {
             if (ev.kind == nao::platform::PointerEvent::Kind::Move) {
+                if (settings_window.visible() && settings_window.handle_pointer_move(ev.x, ev.y)) {
+                    bottom_bar.set_hovered_slot({});
+                    needs_redraw.store(true, std::memory_order_relaxed);
+                    return;
+                }
+
                 const std::string next_hovered = find_hovered_slot_id(layout.app_slots, ev.x, ev.y);
                 if (next_hovered != bottom_bar.hovered_slot()) {
                     bottom_bar.set_hovered_slot(next_hovered);
                 }
                 needs_redraw.store(true, std::memory_order_relaxed);
+            } else if (ev.kind == nao::platform::PointerEvent::Kind::Press && ev.button == nao::platform::MouseButton::Left) {
+                if (settings_window.visible() && settings_window.handle_pointer_press(ev.x, ev.y)) {
+                    needs_redraw.store(true, std::memory_order_relaxed);
+                }
+            } else if (ev.kind == nao::platform::PointerEvent::Kind::Release && ev.button == nao::platform::MouseButton::Left) {
+                if (settings_window.visible()) {
+                    settings_window.handle_pointer_release();
+                    needs_redraw.store(true, std::memory_order_relaxed);
+                }
             }
         });
 
-        input.set_on_slot_click([&apps](const nao::model::AppSlot& slot) {
+        input.set_on_slot_click([&](const nao::model::AppSlot& slot) {
+            std::cout << "[click] id=" << slot.id
+                      << " rect=(" << slot.rect.x << "," << slot.rect.y
+                      << "," << slot.rect.w << "," << slot.rect.h << ")"
+                      << " ptr=(" << input.pointer().x() << "," << input.pointer().y() << ")\n"
+                      << std::flush;
+
+            if (settings_window.visible() && settings_window.contains(input.pointer().x(), input.pointer().y())) {
+                return;
+            }
+
+            if (slot.id == "settings") {
+                const bool next_visible = !settings_window.visible();
+                settings_window.set_visible(next_visible);
+                settings_window.set_focused(next_visible);
+                if (next_visible) {
+                    bottom_bar.set_hovered_slot({});
+                }
+                needs_redraw.store(true, std::memory_order_relaxed);
+                std::cout << "[settings] visible=" << next_visible << "\n" << std::flush;
+                return;
+            }
+
             std::string cmd = slot.exec;
             std::string label = slot.label;
 
@@ -173,6 +300,7 @@ int main() {
             }
             top_bar.draw(layout.top_bar, clock, bat);
             bottom_bar.draw(layout.bottom_bar, layout.app_slots);
+            settings_window.draw(screen_w, screen_h);
             cursor.draw(input.pointer().x(), input.pointer().y());
             display.present_frame();
         };

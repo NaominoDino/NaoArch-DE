@@ -13,10 +13,19 @@ pkg_check_modules(NAO_DEPS REQUIRED IMPORTED_TARGET
     glesv2
     libinput
     libudev
+    freetype2
 )
 
 add_executable(naoarch-de
     src/main.cpp
+    # Compositor
+    src/compositor/window.cpp
+    # // Views
+    src/compositor/views/settings_window_shader.cpp
+    src/compositor/views/settings_window.cpp
+    # // Widgets
+    src/compositor/widgets/dropdown.cpp
+    src/compositor/widgets/slider.cpp
     # Platform
     src/platform/display.cpp
     src/platform/input_handler.cpp
@@ -27,12 +36,17 @@ add_executable(naoarch-de
     # Render
     src/render/cursor_renderer.cpp
     src/render/background_renderer.cpp
+    src/render/font_atlas.cpp
     # Shell
     src/shell/layout.cpp
     src/shell/top_bar.cpp
     # //bottom_bar
     src/shell/bottom_bar/bottom_bar_config_loader.cpp
     src/shell/bottom_bar/bottom_bar.cpp
+)
+
+target_compile_definitions(naoarch-de PRIVATE
+    NAO_DEFAULT_FONT_PATH="/usr/share/fonts/TTF/DejaVuSans.ttf"
 )
 
 target_include_directories(naoarch-de PRIVATE
