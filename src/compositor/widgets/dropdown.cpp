@@ -4,8 +4,8 @@
 
 namespace nao::shell {
     namespace {
-    constexpr int kScrollbarWidth = 8;
-    constexpr int kScrollbarPad = 2;
+        constexpr int kScrollbarWidth = 8;
+        constexpr int kScrollbarPad = 2;
     } // namespace
 
     DropdownOption::DropdownOption(
@@ -17,12 +17,9 @@ namespace nao::shell {
         ValueChangedCallback on_changed,
         std::shared_ptr<nao::render::FontAtlas> font_atlas
     )
-        : key_(std::move(key)),
-        label_(std::move(label)),
-        options_(std::move(options)),
-        bounds_(bounds),
-        on_changed_(std::move(on_changed)),
-        font_atlas_(std::move(font_atlas)) {
+        : SettingsWidget(std::move(key), std::move(label), bounds, std::move(font_atlas)),
+          options_(std::move(options)),
+          on_changed_(std::move(on_changed)) {
         set_selected_index(selected_index);
     }
 
@@ -112,10 +109,7 @@ namespace nao::shell {
             return track;
         }
 
-        const int thumb_h = std::max(
-            16,
-            (track.h * vis) / total
-        );
+        const int thumb_h = std::max(16, (track.h * vis) / total);
         const int max_thumb_travel = std::max(0, track.h - thumb_h);
         const int max_scroll = max_scroll_offset();
         const int thumb_y = (max_scroll > 0)
@@ -210,9 +204,7 @@ namespace nao::shell {
                     if (row >= 0 && row < visible_item_count() && idx >= 0 && idx < static_cast<int>(options_.size())) {
                         const bool changed = (idx != selected_index_);
                         selected_index_ = idx;
-                        open_ = false;
-                        hovered_option_index_ = -1;
-                        dragging_scrollbar_ = false;
+                        close();
                         if (changed && on_changed_) {
                             on_changed_(selected_index_, selected_value());
                         }
@@ -225,8 +217,7 @@ namespace nao::shell {
         if (bounds_.contains(px, py)) {
             open_ = !open_;
             if (!open_) {
-                hovered_option_index_ = -1;
-                dragging_scrollbar_ = false;
+                close();
             } else {
                 set_selected_index(selected_index_);
             }
@@ -234,9 +225,7 @@ namespace nao::shell {
         }
 
         if (open_) {
-            open_ = false;
-            hovered_option_index_ = -1;
-            dragging_scrollbar_ = false;
+            close();
         }
         return false;
     }
@@ -267,29 +256,12 @@ namespace nao::shell {
             return;
         }
 
-        rect_shader.draw_rect(
-            screen_w,
-            screen_h,
-            bounds_.x,
-            bounds_.y,
-            bounds_.w,
-            bounds_.h,
-            (hovered_ || open_) ? hover_color_ : bg_color_
-        );
+        draw_row_container(screen_w, screen_h, rect_shader, hovered_ || open_);
+        draw_label_text(screen_w, screen_h);
 
         if (font_atlas_ && font_atlas_->valid()) {
             const float fh = static_cast<float>(font_atlas_->pixel_height());
             const float ty = static_cast<float>(bounds_.y) + (static_cast<float>(bounds_.h) - fh) * 0.5f;
-
-            font_atlas_->draw_text(
-                screen_w,
-                screen_h,
-                label_,
-                static_cast<float>(bounds_.x + 14),
-                ty,
-                text_color_
-            );
-
             const std::string display_val = selected_value() + (open_ ? " ^" : " ⌄");
             const float val_w = font_atlas_->measure_text_width(display_val);
             const float vx = static_cast<float>(bounds_.x + bounds_.w - 14) - val_w;
@@ -310,9 +282,6 @@ namespace nao::shell {
         const int ih = item_height();
         const int vis = visible_item_count();
         const bool has_bar = max_scroll_offset() > 0;
-        const int text_area_w = has_bar
-            ? std::max(20, pop.w - kScrollbarWidth - kScrollbarPad * 3 - 12)
-            : std::max(20, pop.w - 20);
 
         rect_shader.draw_rect(screen_w, screen_h, pop.x, pop.y, pop.w, pop.h, popup_bg_);
 
@@ -359,7 +328,6 @@ namespace nao::shell {
         rect_shader.draw_rect(screen_w, screen_h, pop.x, pop.y + pop.h - b, pop.w, b, border_color_);
         rect_shader.draw_rect(screen_w, screen_h, pop.x, pop.y, b, pop.h, border_color_);
         rect_shader.draw_rect(screen_w, screen_h, pop.x + pop.w - b, pop.y, b, pop.h, border_color_);
-        (void)text_area_w;
     }
 
     void DropdownOption::draw(

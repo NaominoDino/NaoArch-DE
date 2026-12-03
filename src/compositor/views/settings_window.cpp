@@ -1,4 +1,5 @@
 #include "compositor/views/settings_window.hpp"
+#include "render/gl_program.hpp"
 
 #include <GLES2/gl2.h>
 #include <algorithm>
@@ -15,22 +16,80 @@ namespace nao::shell {
         return idx == 1 ? SlotShape::Circle : SlotShape::Box;
     }
 
-    int hover_style_index(HoverStyle h) noexcept {
-        switch (h) {
-            case HoverStyle::Pill: return 0;
-            case HoverStyle::Outline: return 1;
-            case HoverStyle::Corners: return 2;
+    struct OptionList {
+        std::vector<std::string> items;
+        int selected_index = 0;
+    };
+
+    OptionList collect_resolution_options(const DisplaySettingsState& state) {
+        OptionList out;
+        for (const auto& m : state.available_modes) {
+            const std::string label = std::to_string(m.width) + "x" + std::to_string(m.height);
+            if (std::find(out.items.begin(), out.items.end(), label) == out.items.end()) {
+                if (m.width == state.width && m.height == state.height) {
+                    out.selected_index = static_cast<int>(out.items.size());
+                }
+                out.items.push_back(label);
+            }
         }
-        return 0;
+        if (out.items.empty()) {
+            out.items.push_back(std::to_string(state.width) + "x" + std::to_string(state.height));
+        }
+        return out;
     }
 
-    HoverStyle hover_style_from_index(int idx) noexcept {
-        switch (idx) {
-            case 1: return HoverStyle::Outline;
-            case 2: return HoverStyle::Corners;
-            case 0:
-            default: return HoverStyle::Pill;
+    OptionList collect_refresh_options(const DisplaySettingsState& state) {
+        OptionList out;
+        for (const auto& m : state.available_modes) {
+            if (m.width == state.width && m.height == state.height) {
+                const std::string label = std::to_string(m.refresh_hz) + " Hz";
+                if (std::find(out.items.begin(), out.items.end(), label) == out.items.end()) {
+                    if (m.refresh_hz == state.refresh_hz) {
+                        out.selected_index = static_cast<int>(out.items.size());
+                    }
+                    out.items.push_back(label);
+                }
+            }
         }
+        if (out.items.empty()) {
+            out.items.push_back(std::to_string(state.refresh_hz) + " Hz");
+        }
+        return out;
+    }
+
+    bool apply_resolution_selection(DisplaySettingsState& state, const std::string& val) noexcept {
+        const auto x_pos = val.find('x');
+        if (x_pos == std::string::npos) {
+            return false;
+        }
+        const uint32_t w = static_cast<uint32_t>(std::strtoul(val.substr(0, x_pos).c_str(), nullptr, 10));
+        const uint32_t h = static_cast<uint32_t>(std::strtoul(val.substr(x_pos + 1).c_str(), nullptr, 10));
+        if (w == 0 || h == 0) {
+            return false;
+        }
+
+        state.width = w;
+        state.height = h;
+
+        bool hz_supported = false;
+        uint32_t first_hz = state.refresh_hz;
+        bool found_mode = false;
+        for (const auto& m : state.available_modes) {
+            if (m.width == w && m.height == h) {
+                if (!found_mode) {
+                    first_hz = m.refresh_hz;
+                    found_mode = true;
+                }
+                if (m.refresh_hz == state.refresh_hz) {
+                    hz_supported = true;
+                    break;
+                }
+            }
+        }
+        if (!hz_supported && found_mode) {
+            state.refresh_hz = first_hz;
+        }
+        return true;
     }
 
     } // namespace
@@ -67,15 +126,15 @@ namespace nao::shell {
     void SettingsWindow::set_active_page(SettingsPage page) noexcept {
         if (active_page_ != page) {
             active_page_ = page;
-            hovered_row_index_ = -1;
-            active_slider_index_ = -1;
+            row_hover_.clear();
+            capturing_widget_ = nullptr;
             rebuild_layout();
         }
     }
 
     bool SettingsWindow::has_open_dropdown() const noexcept {
-        for (const auto& dd : dropdowns_) {
-            if (dd.is_open()) {
+        for (const auto* dd : dropdowns_) {
+            if (dd != nullptr && dd->is_open()) {
                 return true;
             }
         }
@@ -83,12 +142,20 @@ namespace nao::shell {
     }
 
     bool SettingsWindow::contains_any_open_popup(double px, double py) const noexcept {
-        for (const auto& dd : dropdowns_) {
-            if (dd.contains_popup(px, py)) {
+        for (const auto* dd : dropdowns_) {
+            if (dd != nullptr && dd->contains_popup(px, py)) {
                 return true;
             }
         }
         return false;
+    }
+
+    void SettingsWindow::close_other_dropdowns(const DropdownOption* keep_open) noexcept {
+        for (auto* dd : dropdowns_) {
+            if (dd != nullptr && dd != keep_open) {
+                dd->close();
+            }
+        }
     }
 
     void SettingsWindow::rebuild_layout() {
@@ -109,9 +176,9 @@ namespace nao::shell {
         }
 
         rows_.clear();
+        widgets_.clear();
         dropdowns_.clear();
-        sliders_.clear();
-        active_slider_index_ = -1;
+        capturing_widget_ = nullptr;
 
         const int pane_x = bounds_.x + nav_width_ + 20;
         const int pane_w = std::max(120, bounds_.w - nav_width_ - 40);
@@ -136,7 +203,7 @@ namespace nao::shell {
             int selected_index,
             DropdownOption::ValueChangedCallback on_changed
         ) {
-            dropdowns_.emplace_back(
+            auto dd = std::make_unique<DropdownOption>(
                 std::move(key),
                 std::move(label),
                 std::move(options),
@@ -145,6 +212,8 @@ namespace nao::shell {
                 std::move(on_changed),
                 font_atlas_
             );
+            dropdowns_.push_back(dd.get());
+            widgets_.push_back(std::move(dd));
             row_y += kRowH + kRowGap;
         };
 
@@ -158,7 +227,7 @@ namespace nao::shell {
             std::string unit,
             SliderControl::ValueChangedCallback on_changed
         ) {
-            sliders_.emplace_back(
+            widgets_.push_back(std::make_unique<SliderControl>(
                 std::move(key),
                 std::move(label),
                 min_val,
@@ -169,7 +238,7 @@ namespace nao::shell {
                 nao::model::Rect{pane_x, row_y, pane_w, kRowH},
                 std::move(on_changed),
                 font_atlas_
-            );
+            ));
             row_y += kRowH + kRowGap;
         };
 
@@ -202,7 +271,7 @@ namespace nao::shell {
                     "style.hover_style",
                     "Hover Style",
                     {"pill", "outline", "corners"},
-                    hover_style_index(bar_cfg_.hover_style),
+                    hover_style_to_index(bar_cfg_.hover_style),
                     [this, notify_bar_changed](int idx, const std::string&) {
                         bar_cfg_.hover_style = hover_style_from_index(idx);
                         notify_bar_changed();
@@ -256,92 +325,31 @@ namespace nao::shell {
                 add_row("display.mode", "Output Mode", "Native CRTC");
                 add_row("display.vsync", "Vsync / Present", "DRM Page Flip");
 
-                std::vector<std::string> res_options;
-                int selected_res = 0;
-                for (const auto& m : display_state_.available_modes) {
-                    const std::string label = std::to_string(m.width) + "x" + std::to_string(m.height);
-                    if (std::find(res_options.begin(), res_options.end(), label) == res_options.end()) {
-                        if (m.width == display_state_.width && m.height == display_state_.height) {
-                            selected_res = static_cast<int>(res_options.size());
-                        }
-                        res_options.push_back(label);
-                    }
-                }
-                if (res_options.empty()) {
-                    res_options.push_back(
-                        std::to_string(display_state_.width) + "x" + std::to_string(display_state_.height)
-                    );
-                }
-
-                std::vector<std::string> hz_options;
-                int selected_hz = 0;
-                for (const auto& m : display_state_.available_modes) {
-                    if (m.width == display_state_.width && m.height == display_state_.height) {
-                        const std::string hz_label = std::to_string(m.refresh_hz) + " Hz";
-                        if (std::find(hz_options.begin(), hz_options.end(), hz_label) == hz_options.end()) {
-                            if (m.refresh_hz == display_state_.refresh_hz) {
-                                selected_hz = static_cast<int>(hz_options.size());
-                            }
-                            hz_options.push_back(hz_label);
-                        }
-                    }
-                }
-                if (hz_options.empty()) {
-                    hz_options.push_back(std::to_string(display_state_.refresh_hz) + " Hz");
-                }
-
+                const OptionList res = collect_resolution_options(display_state_);
                 add_dropdown(
                     "display.resolution",
                     "Resolution",
-                    std::move(res_options),
-                    selected_res,
+                    res.items,
+                    res.selected_index,
                     [this, notify_display_changed](int, const std::string& val) {
-                        const auto x_pos = val.find('x');
-                        if (x_pos == std::string::npos) {
+                        if (!apply_resolution_selection(display_state_, val)) {
                             return;
                         }
-                        const uint32_t w = static_cast<uint32_t>(std::strtoul(val.substr(0, x_pos).c_str(), nullptr, 10));
-                        const uint32_t h = static_cast<uint32_t>(std::strtoul(val.substr(x_pos + 1).c_str(), nullptr, 10));
-                        if (w == 0 || h == 0) {
-                            return;
-                        }
-
-                        display_state_.width = w;
-                        display_state_.height = h;
-
-                        bool hz_supported = false;
-                        uint32_t first_hz = display_state_.refresh_hz;
-                        bool found_mode = false;
-                        for (const auto& m : display_state_.available_modes) {
-                            if (m.width == w && m.height == h) {
-                                if (!found_mode) {
-                                    first_hz = m.refresh_hz;
-                                    found_mode = true;
-                                }
-                                if (m.refresh_hz == display_state_.refresh_hz) {
-                                    hz_supported = true;
-                                    break;
-                                }
-                            }
-                        }
-                        if (!hz_supported && found_mode) {
-                            display_state_.refresh_hz = first_hz;
-                        }
-
                         rebuild_layout();
                         notify_display_changed();
                     }
                 );
 
+                const OptionList hz = collect_refresh_options(display_state_);
                 add_dropdown(
                     "display.refresh_rate",
                     "Refresh Rate",
-                    std::move(hz_options),
-                    selected_hz,
+                    hz.items,
+                    hz.selected_index,
                     [this, notify_display_changed](int, const std::string& val) {
-                        const uint32_t hz = static_cast<uint32_t>(std::strtoul(val.c_str(), nullptr, 10));
-                        if (hz > 0 && hz != display_state_.refresh_hz) {
-                            display_state_.refresh_hz = hz;
+                        const uint32_t rate = static_cast<uint32_t>(std::strtoul(val.c_str(), nullptr, 10));
+                        if (rate > 0 && rate != display_state_.refresh_hz) {
+                            display_state_.refresh_hz = rate;
                             notify_display_changed();
                         }
                     }
@@ -366,60 +374,36 @@ namespace nao::shell {
     }
 
     bool SettingsWindow::handle_pointer_move(double px, double py) {
-        if (active_slider_index_ >= 0 &&
-            active_slider_index_ < static_cast<int>(sliders_.size())) {
-            sliders_[static_cast<size_t>(active_slider_index_)].handle_pointer_move(px, py);
+        if (capturing_widget_ != nullptr) {
+            capturing_widget_->handle_pointer_move(px, py);
             return true;
-        }
-
-        for (auto& dd : dropdowns_) {
-            if (dd.is_dragging_scrollbar()) {
-                dd.handle_pointer_move(px, py);
-                return true;
-            }
         }
 
         const bool in_win = contains(px, py);
         const bool in_popup = contains_any_open_popup(px, py);
 
+        nav_hover_.clear();
+        row_hover_.clear();
+
         if (!in_win && !in_popup) {
-            hovered_nav_index_ = -1;
-            hovered_row_index_ = -1;
-            for (auto& dd : dropdowns_) {
-                dd.handle_pointer_move(px, py);
-            }
-            for (auto& slider : sliders_) {
-                slider.handle_pointer_move(px, py);
+            for (auto& widget : widgets_) {
+                widget->handle_pointer_move(px, py);
             }
             return false;
         }
 
-        hovered_nav_index_ = -1;
-        hovered_row_index_ = -1;
-
         if (in_win && !in_popup) {
-            for (size_t i = 0; i < nav_items_.size(); ++i) {
-                if (nav_items_[i].rect.contains(px, py)) {
-                    hovered_nav_index_ = static_cast<int>(i);
-                    break;
-                }
-            }
-
-            for (size_t i = 0; i < rows_.size(); ++i) {
-                if (rows_[i].rect.contains(px, py)) {
-                    hovered_row_index_ = static_cast<int>(i);
-                    break;
-                }
-            }
+            nav_hover_.update(nav_items_.data(), nav_items_.size(), px, py);
+            row_hover_.update(rows_.data(), rows_.size(), px, py);
         }
 
-        for (auto& dd : dropdowns_) {
-            dd.handle_pointer_move(px, py);
-        }
-
-        if (in_win && !in_popup) {
-            for (auto& slider : sliders_) {
-                slider.handle_pointer_move(px, py);
+        for (auto& widget : widgets_) {
+            if (!in_win || in_popup) {
+                if (dynamic_cast<DropdownOption*>(widget.get()) != nullptr) {
+                    widget->handle_pointer_move(px, py);
+                }
+            } else {
+                widget->handle_pointer_move(px, py);
             }
         }
 
@@ -431,20 +415,30 @@ namespace nao::shell {
         const bool in_popup = contains_any_open_popup(px, py);
 
         if (!in_win && !in_popup) {
-            for (auto& dd : dropdowns_) {
-                dd.close();
+            for (auto& widget : widgets_) {
+                widget->close();
             }
+            capturing_widget_ = nullptr;
             return false;
         }
 
+        auto try_press_widget = [&](SettingsWidget& widget, bool popup_only) -> bool {
+            if (popup_only && !widget.contains_popup(px, py)) {
+                return false;
+            }
+            if (!widget.handle_pointer_press(px, py)) {
+                return false;
+            }
+            close_other_dropdowns(dynamic_cast<DropdownOption*>(&widget));
+            if (widget.is_capturing_pointer()) {
+                capturing_widget_ = &widget;
+            }
+            return true;
+        };
+
         if (in_popup) {
-            for (auto& dd : dropdowns_) {
-                if (dd.contains_popup(px, py) && dd.handle_pointer_press(px, py)) {
-                    for (auto& other : dropdowns_) {
-                        if (&other != &dd) {
-                            other.close();
-                        }
-                    }
+            for (auto& widget : widgets_) {
+                if (try_press_widget(*widget, true)) {
                     return true;
                 }
             }
@@ -457,13 +451,8 @@ namespace nao::shell {
             }
         }
 
-        for (auto& dd : dropdowns_) {
-            if (dd.handle_pointer_press(px, py)) {
-                for (auto& other : dropdowns_) {
-                    if (&other != &dd) {
-                        other.close();
-                    }
-                }
+        for (auto& widget : widgets_) {
+            if (try_press_widget(*widget, false)) {
                 return true;
             }
         }
@@ -475,19 +464,12 @@ namespace nao::shell {
             }
         }
 
-        for (size_t i = 0; i < sliders_.size(); ++i) {
-            if (sliders_[i].handle_pointer_press(px, py)) {
-                active_slider_index_ = static_cast<int>(i);
-                return true;
-            }
-        }
-
         return true;
     }
 
     bool SettingsWindow::handle_pointer_wheel(double delta_y) noexcept {
-        for (auto& dd : dropdowns_) {
-            if (dd.is_open() && dd.handle_pointer_wheel(delta_y)) {
+        for (auto& widget : widgets_) {
+            if (widget->is_open() && widget->handle_pointer_wheel(delta_y)) {
                 return true;
             }
         }
@@ -495,13 +477,10 @@ namespace nao::shell {
     }
 
     void SettingsWindow::handle_pointer_release() noexcept {
-        for (auto& dd : dropdowns_) {
-            dd.handle_pointer_release();
+        for (auto& widget : widgets_) {
+            widget->handle_pointer_release();
         }
-        for (auto& slider : sliders_) {
-            slider.handle_pointer_release();
-        }
-        active_slider_index_ = -1;
+        capturing_widget_ = nullptr;
     }
 
     void SettingsWindow::draw(int screen_w, int screen_h) const {
@@ -509,11 +488,7 @@ namespace nao::shell {
             return;
         }
 
-        glDisable(GL_DEPTH_TEST);
-        glDisable(GL_SCISSOR_TEST);
-        glDisable(GL_CULL_FACE);
-        glEnable(GL_BLEND);
-        glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
+        nao::render::gl::set_2d_overlay_state(true);
 
         auto draw_rect = [&](int x, int y, int w, int h, const RgbaColor& c) {
             rect_shader_.draw_rect(screen_w, screen_h, x, y, w, h, c);
@@ -532,7 +507,7 @@ namespace nao::shell {
         for (size_t i = 0; i < nav_items_.size(); ++i) {
             const auto& nav = nav_items_[i];
             const bool is_active = (nav.page == active_page_);
-            const bool is_hovered = (static_cast<int>(i) == hovered_nav_index_);
+            const bool is_hovered = (static_cast<int>(i) == nav_hover_.hovered_index());
 
             if (is_active) {
                 draw_rect(nav.rect.x, nav.rect.y, nav.rect.w, nav.rect.h, nav_active_bg_);
@@ -544,7 +519,7 @@ namespace nao::shell {
 
         for (size_t i = 0; i < rows_.size(); ++i) {
             const auto& row = rows_[i];
-            const bool is_hovered = (static_cast<int>(i) == hovered_row_index_);
+            const bool is_hovered = (static_cast<int>(i) == row_hover_.hovered_index());
             draw_rect(
                 row.rect.x,
                 row.rect.y,
@@ -554,12 +529,12 @@ namespace nao::shell {
             );
         }
 
-        for (const auto& dd : dropdowns_) {
-            dd.draw_base(screen_w, screen_h, rect_shader_);
-        }
-
-        for (const auto& slider : sliders_) {
-            slider.draw(screen_w, screen_h, rect_shader_);
+        for (const auto& widget : widgets_) {
+            if (const auto* dd = dynamic_cast<const DropdownOption*>(widget.get())) {
+                dd->draw_base(screen_w, screen_h, rect_shader_);
+            } else {
+                widget->draw(screen_w, screen_h, rect_shader_);
+            }
         }
 
         if (font_atlas_ && font_atlas_->valid()) {
@@ -597,8 +572,10 @@ namespace nao::shell {
             }
         }
 
-        for (const auto& dd : dropdowns_) {
-            dd.draw_popup(screen_w, screen_h, rect_shader_);
+        for (const auto* dd : dropdowns_) {
+            if (dd != nullptr) {
+                dd->draw_popup(screen_w, screen_h, rect_shader_);
+            }
         }
 
         const int b = std::max(1, border_thickness_);

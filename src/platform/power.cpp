@@ -1,10 +1,11 @@
 #include "platform/power.hpp"
+#include "config/config_parse.hpp"
 
 #include <algorithm>
+#include <charconv>
 #include <ctime>
 #include <filesystem>
-#include <fstream>
-#include <sstream>
+#include <string_view>
 #include <utility>
 
 namespace fs = std::filesystem;
@@ -12,20 +13,15 @@ namespace fs = std::filesystem;
 namespace nao::platform {
     namespace {
 
-    std::string read_trimmed_file(const fs::path& path) {
-        std::ifstream file(path);
-        if (!file.is_open()) {
-            return {};
+    int parse_capacity(std::string_view raw) noexcept {
+        int val = 0;
+        const auto* begin = raw.data();
+        const auto* end = raw.data() + raw.size();
+        const auto [ptr, ec] = std::from_chars(begin, end, val);
+        if (ec != std::errc{} || ptr == begin) {
+            return 0;
         }
-        std::ostringstream buffer;
-        buffer << file.rdbuf();
-        std::string value = buffer.str();
-        while (!value.empty() &&
-            (value.back() == '\n' || value.back() == '\r' ||
-                value.back() == ' ' || value.back() == '\t')) {
-            value.pop_back();
-        }
-        return value;
+        return std::clamp(val, 0, 100);
     }
 
     } // namespace
@@ -35,34 +31,29 @@ namespace nao::platform {
 
     BatteryInfo SysfsPowerProvider::read_battery() const {
         const fs::path base = fs::path("/sys/class/power_supply") / device_;
-        if (!fs::exists(base)) {
+        std::error_code ec;
+        if (!fs::exists(base, ec) || ec) {
             return {};
         }
 
         BatteryInfo info;
         info.available = true;
+        info.capacity = parse_capacity(config::read_trimmed_file(base / "capacity"));
 
-        const std::string cap_raw = read_trimmed_file(base / "capacity");
-        if (!cap_raw.empty()) {
-            try {
-                info.capacity = std::clamp(std::stoi(cap_raw), 0, 100);
-            } catch (...) {
-                info.capacity = 0;
-            }
-        }
-
-        const std::string status_raw = read_trimmed_file(base / "status");
+        const std::string status_raw = config::read_trimmed_file(base / "status");
         info.status = status_raw.empty() ? "Unknown" : status_raw;
         return info;
     }
 
     std::string SysfsPowerProvider::format_clock(const std::string& fmt) const {
+        const std::string effective_fmt = fmt.empty() ? std::string("%H:%M") : fmt;
+
         const std::time_t now = std::time(nullptr);
         std::tm tm_local{};
         localtime_r(&now, &tm_local);
 
         char buf[128];
-        if (std::strftime(buf, sizeof(buf), fmt.c_str(), &tm_local) == 0) {
+        if (std::strftime(buf, sizeof(buf), effective_fmt.c_str(), &tm_local) == 0) {
             return "00:00";
         }
         return buf;

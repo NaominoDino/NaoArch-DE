@@ -1,4 +1,5 @@
 #include "shell/top_bar.hpp"
+#include "render/gl_program.hpp"
 #include "shell/top_bar_glyphs.hpp"
 #include "shell/top_bar_shaders.hpp"
 
@@ -12,65 +13,11 @@
 namespace nao::shell {
     namespace {
 
-    GLuint compile_shader(GLenum type, const char* src) {
-        GLuint shader = glCreateShader(type);
-        if (shader == 0) {
-            throw std::runtime_error("TopBar: glCreateShader failed");
-        }
-        glShaderSource(shader, 1, &src, nullptr);
-        glCompileShader(shader);
-
-        GLint compiled = 0;
-        glGetShaderiv(shader, GL_COMPILE_STATUS, &compiled);
-        if (!compiled) {
-            char log[512]{};
-            glGetShaderInfoLog(shader, sizeof(log), nullptr, log);
-            glDeleteShader(shader);
-            throw std::runtime_error(std::string("TopBar: shader compile error: ") + log);
-        }
-        return shader;
-    }
-
-    GLuint link_program(const char* vs_src, const char* fs_src) {
-        GLuint vs = compile_shader(GL_VERTEX_SHADER, vs_src);
-        GLuint fs = 0;
-        try {
-            fs = compile_shader(GL_FRAGMENT_SHADER, fs_src);
-        } catch (...) {
-            glDeleteShader(vs);
-            throw;
-        }
-
-        GLuint prog = glCreateProgram();
-        if (prog == 0) {
-            glDeleteShader(fs);
-            glDeleteShader(vs);
-            throw std::runtime_error("TopBar: glCreateProgram failed");
-        }
-
-        glAttachShader(prog, vs);
-        glAttachShader(prog, fs);
-        glLinkProgram(prog);
-
-        glDeleteShader(vs);
-        glDeleteShader(fs);
-
-        GLint linked = 0;
-        glGetProgramiv(prog, GL_LINK_STATUS, &linked);
-        if (!linked) {
-            char log[512]{};
-            glGetProgramInfoLog(prog, sizeof(log), nullptr, log);
-            glDeleteProgram(prog);
-            throw std::runtime_error(std::string("TopBar: program link error: ") + log);
-        }
-        return prog;
-    }
-
-    std::array<float, 4> make_ndc_rect(int x, int y, int w, int h, int screen_w, int screen_h) noexcept {
-        const float x0 = (static_cast<float>(x) / static_cast<float>(screen_w)) * 2.0f - 1.0f;
-        const float x1 = (static_cast<float>(x + w) / static_cast<float>(screen_w)) * 2.0f - 1.0f;
-        const float y_top = 1.0f - (static_cast<float>(y) / static_cast<float>(screen_h)) * 2.0f;
-        const float y_bot = 1.0f - (static_cast<float>(y + h) / static_cast<float>(screen_h)) * 2.0f;
+    std::array<float, 4> make_ndc_bounds(int x, int y, int w, int h, int screen_w, int screen_h) noexcept {
+        const float x0 = nao::render::gl::to_ndc_x(static_cast<float>(x), screen_w);
+        const float x1 = nao::render::gl::to_ndc_x(static_cast<float>(x + w), screen_w);
+        const float y_top = nao::render::gl::to_ndc_y(static_cast<float>(y), screen_h);
+        const float y_bot = nao::render::gl::to_ndc_y(static_cast<float>(y + h), screen_h);
         return {x0, y_top, x1, y_bot};
     }
 
@@ -98,17 +45,27 @@ namespace nao::shell {
     }
 
     void TopBar::init_shaders() {
-        rect_program_ = link_program(
+        rect_program_ = nao::render::gl::try_link_program(
             shaders::kTopBarRectVertexShader,
-            shaders::kTopBarRectFragmentShader
+            shaders::kTopBarRectFragmentShader,
+            {},
+            "TopBarRect"
         );
+        if (rect_program_ == 0) {
+            throw std::runtime_error("TopBar: failed to link rect shader program");
+        }
         rect_pos_loc_ = glGetAttribLocation(rect_program_, "a_pos");
         rect_color_loc_ = glGetUniformLocation(rect_program_, "u_color");
 
-        text_program_ = link_program(
+        text_program_ = nao::render::gl::try_link_program(
             shaders::kTopBarTextVertexShader,
-            shaders::kTopBarTextFragmentShader
+            shaders::kTopBarTextFragmentShader,
+            {},
+            "TopBarText"
         );
+        if (text_program_ == 0) {
+            throw std::runtime_error("TopBar: failed to link text shader program");
+        }
         text_pos_loc_ = glGetAttribLocation(text_program_, "a_pos");
         text_uv_loc_ = glGetAttribLocation(text_program_, "a_uv");
         text_sampler_loc_ = glGetUniformLocation(text_program_, "u_tex");
@@ -171,17 +128,14 @@ namespace nao::shell {
             return;
         }
 
-        const auto [x0, y_top, x1, y_bot] = make_ndc_rect(x, y, w, h, screen_w_, screen_h_);
-
-        const float quad[] = {
-            x0, y_top,
-            x0, y_bot,
-            x1, y_bot,
-
-            x0, y_top,
-            x1, y_bot,
-            x1, y_top,
-        };
+        const auto quad = nao::render::gl::build_screen_quad(
+            screen_w_,
+            screen_h_,
+            static_cast<float>(x),
+            static_cast<float>(y),
+            static_cast<float>(w),
+            static_cast<float>(h)
+        );
 
         glUseProgram(rect_program_);
         if (rect_color_loc_ >= 0) {
@@ -189,7 +143,7 @@ namespace nao::shell {
         }
 
         glBindBuffer(GL_ARRAY_BUFFER, vbo_);
-        glBufferSubData(GL_ARRAY_BUFFER, 0, sizeof(quad), quad);
+        glBufferSubData(GL_ARRAY_BUFFER, 0, sizeof(quad), quad.data());
 
         if (rect_pos_loc_ >= 0) {
             glEnableVertexAttribArray(static_cast<GLuint>(rect_pos_loc_));
@@ -276,12 +230,12 @@ namespace nao::shell {
 
             const int gx = x + static_cast<int>(static_cast<float>(i) * advance_px);
             const int gw = std::max(1, static_cast<int>(glyph_px_w));
-            const auto [x0, y_top, x1, y_bot] = make_ndc_rect(gx, y, gw, pixel_height, screen_w_, screen_h_);
+            const auto [x0, y_top, x1, y_bot] = make_ndc_bounds(gx, y, gw, pixel_height, screen_w_, screen_h_);
 
             const float u0 = static_cast<float>(glyph_index * glyphs::kGlyphW) / static_cast<float>(atlas_w);
             const float u1 = static_cast<float>((glyph_index + 1) * glyphs::kGlyphW) / static_cast<float>(atlas_w);
-            const float v0 = 0.0f;
-            const float v1 = 1.0f;
+            constexpr float v0 = 0.0f;
+            constexpr float v1 = 1.0f;
 
             const float verts[] = {
                 x0, y_top, u0, v0,
@@ -312,15 +266,11 @@ namespace nao::shell {
         const std::string& clock_text,
         const nao::platform::BatteryInfo& battery
     ) const {
-        if (rect_program_ == 0 || vbo_ == 0 || top_bar.w <= 0 || top_bar.h <= 0) {
+        if (rect_program_ == 0 || vbo_ == 0 || top_bar.empty()) {
             return;
         }
 
-        glDisable(GL_DEPTH_TEST);
-        glDisable(GL_SCISSOR_TEST);
-        glDisable(GL_CULL_FACE);
-        glEnable(GL_BLEND);
-        glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
+        nao::render::gl::set_2d_overlay_state(true);
 
         draw_rect(top_bar.x, top_bar.y, top_bar.w, top_bar.h, 0.07f, 0.09f, 0.13f, 0.88f);
 
@@ -336,13 +286,13 @@ namespace nao::shell {
             draw_text(top_bar.x + 20, font_y, font_h, clock_text, 0.96f, 0.97f, 0.99f, 1.0f);
         }
 
-        const int bat_w = 136;
-        const int bat_x = top_bar.x + top_bar.w - bat_w - 12;
-        draw_rect(bat_x, pill_y, bat_w, pill_h, 0.15f, 0.18f, 0.24f, 0.92f);
+        constexpr int kBatW = 136;
+        const int bat_x = top_bar.x + top_bar.w - kBatW - 12;
+        draw_rect(bat_x, pill_y, kBatW, pill_h, 0.15f, 0.18f, 0.24f, 0.92f);
 
         if (battery.available) {
             const int clamped = std::clamp(battery.capacity, 0, 100);
-            const int fill_w = (bat_w * clamped) / 100;
+            const int fill_w = (kBatW * clamped) / 100;
             float r = 0.20f, g = 0.72f, b = 0.38f;
             if (battery.is_charging()) {
                 r = 0.22f; g = 0.62f; b = 0.92f;

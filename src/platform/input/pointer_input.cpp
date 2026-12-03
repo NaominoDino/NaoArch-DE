@@ -19,32 +19,25 @@ namespace nao::platform {
         }
     }
 
-    bool point_in_rect(double px, double py, const nao::model::Rect& r) noexcept {
-        if (r.w <= 0 || r.h <= 0) {
-            return false;
-        }
-        return px >= static_cast<double>(r.x) &&
-            px < static_cast<double>(r.x + r.w) &&
-            py >= static_cast<double>(r.y) &&
-            py < static_cast<double>(r.y + r.h);
-    }
-
     } // namespace
 
     PointerInput::PointerInput(int screen_w, int screen_h)
         : screen_w_(std::max(0, screen_w)),
-        screen_h_(std::max(0, screen_h)),
-        x_(screen_w_ > 0 ? static_cast<double>(screen_w_) * 0.5 : 0.0),
-        y_(screen_h_ > 0 ? static_cast<double>(screen_h_) * 0.5 : 0.0) {}
+          screen_h_(std::max(0, screen_h)),
+          x_(screen_w_ > 0 ? static_cast<double>(screen_w_) * 0.5 : 0.0),
+          y_(screen_h_ > 0 ? static_cast<double>(screen_h_) * 0.5 : 0.0) {}
 
-    void PointerInput::set_screen_size(int screen_w, int screen_h) noexcept {
-        screen_w_ = std::max(0, screen_w);
-        screen_h_ = std::max(0, screen_h);
-
+    void PointerInput::clamp_position() noexcept {
         const double max_x = screen_w_ > 0 ? static_cast<double>(screen_w_ - 1) : 0.0;
         const double max_y = screen_h_ > 0 ? static_cast<double>(screen_h_ - 1) : 0.0;
         x_ = std::clamp(x_, 0.0, max_x);
         y_ = std::clamp(y_, 0.0, max_y);
+    }
+
+    void PointerInput::set_screen_size(int screen_w, int screen_h) noexcept {
+        screen_w_ = std::max(0, screen_w);
+        screen_h_ = std::max(0, screen_h);
+        clamp_position();
     }
 
     void PointerInput::set_app_slots(std::vector<nao::model::AppSlot> slots) {
@@ -64,14 +57,9 @@ namespace nao::platform {
             return;
         }
 
-        const double dx = libinput_event_pointer_get_dx(pev);
-        const double dy = libinput_event_pointer_get_dy(pev);
-
-        const double max_x = screen_w_ > 0 ? static_cast<double>(screen_w_ - 1) : 0.0;
-        const double max_y = screen_h_ > 0 ? static_cast<double>(screen_h_ - 1) : 0.0;
-        x_ = std::clamp(x_ + dx, 0.0, max_x);
-        y_ = std::clamp(y_ + dy, 0.0, max_y);
-
+        x_ += libinput_event_pointer_get_dx(pev);
+        y_ += libinput_event_pointer_get_dy(pev);
+        clamp_position();
         emit_motion();
     }
 
@@ -80,18 +68,15 @@ namespace nao::platform {
             return;
         }
 
-        const double ax = libinput_event_pointer_get_absolute_x_transformed(
+        x_ = libinput_event_pointer_get_absolute_x_transformed(
             pev,
             static_cast<uint32_t>(screen_w_)
         );
-        const double ay = libinput_event_pointer_get_absolute_y_transformed(
+        y_ = libinput_event_pointer_get_absolute_y_transformed(
             pev,
             static_cast<uint32_t>(screen_h_)
         );
-
-        x_ = std::clamp(ax, 0.0, static_cast<double>(screen_w_ - 1));
-        y_ = std::clamp(ay, 0.0, static_cast<double>(screen_h_ - 1));
-
+        clamp_position();
         emit_motion();
     }
 
@@ -103,22 +88,10 @@ namespace nao::platform {
         const MouseButton btn = to_mouse_button(libinput_event_pointer_get_button(pev));
         const enum libinput_button_state state = libinput_event_pointer_get_button_state(pev);
 
-        PointerEvent ev;
-        ev.x = x_;
-        ev.y = y_;
-        ev.button = btn;
-
         if (state == LIBINPUT_BUTTON_STATE_PRESSED) {
-            ev.kind = PointerEvent::Kind::Press;
-            if (on_pointer_event_) {
-                on_pointer_event_(ev);
-            }
+            emit_press(x_, y_, btn);
         } else if (state == LIBINPUT_BUTTON_STATE_RELEASED) {
-            ev.kind = PointerEvent::Kind::Release;
-            if (on_pointer_event_) {
-                on_pointer_event_(ev);
-            }
-            emit_click_at(x_, y_, btn);
+            emit_release(x_, y_, btn);
         }
     }
 
@@ -137,82 +110,47 @@ namespace nao::platform {
             sy = libinput_event_pointer_get_scroll_value(pev, LIBINPUT_POINTER_AXIS_SCROLL_VERTICAL);
         }
 
+        if (!on_pointer_event_) {
+            return;
+        }
+
         PointerEvent ev;
         ev.kind = PointerEvent::Kind::Scroll;
         ev.x = x_;
         ev.y = y_;
         ev.scroll_x = sx;
         ev.scroll_y = sy;
+        on_pointer_event_(ev);
+    }
 
-        if (on_pointer_event_) {
-            on_pointer_event_(ev);
+    bool PointerInput::update_touch_position(libinput_event_touch* tev) noexcept {
+        if (!tev || screen_w_ <= 0 || screen_h_ <= 0) {
+            return false;
         }
+
+        x_ = libinput_event_touch_get_x_transformed(tev, static_cast<uint32_t>(screen_w_));
+        y_ = libinput_event_touch_get_y_transformed(tev, static_cast<uint32_t>(screen_h_));
+        clamp_position();
+        return true;
     }
 
     void PointerInput::handle_touch_down(libinput_event_touch* tev) {
-        if (!tev || screen_w_ <= 0 || screen_h_ <= 0) {
-            return;
-        }
-
-        const double tx = libinput_event_touch_get_x_transformed(
-            tev,
-            static_cast<uint32_t>(screen_w_)
-        );
-        const double ty = libinput_event_touch_get_y_transformed(
-            tev,
-            static_cast<uint32_t>(screen_h_)
-        );
-
-        x_ = std::clamp(tx, 0.0, static_cast<double>(screen_w_ - 1));
-        y_ = std::clamp(ty, 0.0, static_cast<double>(screen_h_ - 1));
-
-        PointerEvent ev;
-        ev.kind = PointerEvent::Kind::Press;
-        ev.x = x_;
-        ev.y = y_;
-        ev.button = MouseButton::Left;
-
-        if (on_pointer_event_) {
-            on_pointer_event_(ev);
+        if (update_touch_position(tev)) {
+            emit_press(x_, y_, MouseButton::Left);
         }
     }
 
     void PointerInput::handle_touch_motion(libinput_event_touch* tev) {
-        if (!tev || screen_w_ <= 0 || screen_h_ <= 0) {
-            return;
+        if (update_touch_position(tev)) {
+            emit_motion();
         }
-
-        const double tx = libinput_event_touch_get_x_transformed(
-            tev,
-            static_cast<uint32_t>(screen_w_)
-        );
-        const double ty = libinput_event_touch_get_y_transformed(
-            tev,
-            static_cast<uint32_t>(screen_h_)
-        );
-
-        x_ = std::clamp(tx, 0.0, static_cast<double>(screen_w_ - 1));
-        y_ = std::clamp(ty, 0.0, static_cast<double>(screen_h_ - 1));
-
-        emit_motion();
     }
 
     void PointerInput::handle_touch_up(libinput_event_touch* tev) {
         if (!tev) {
             return;
         }
-
-        PointerEvent ev;
-        ev.kind = PointerEvent::Kind::Release;
-        ev.x = x_;
-        ev.y = y_;
-        ev.button = MouseButton::Left;
-
-        if (on_pointer_event_) {
-            on_pointer_event_(ev);
-        }
-
-        emit_click_at(x_, y_, MouseButton::Left);
+        emit_release(x_, y_, MouseButton::Left);
     }
 
     void PointerInput::emit_motion() {
@@ -227,13 +165,38 @@ namespace nao::platform {
         on_pointer_event_(ev);
     }
 
+    void PointerInput::emit_press(double px, double py, MouseButton btn) {
+        if (!on_pointer_event_) {
+            return;
+        }
+
+        PointerEvent ev;
+        ev.kind = PointerEvent::Kind::Press;
+        ev.x = px;
+        ev.y = py;
+        ev.button = btn;
+        on_pointer_event_(ev);
+    }
+
+    void PointerInput::emit_release(double px, double py, MouseButton btn) {
+        if (on_pointer_event_) {
+            PointerEvent ev;
+            ev.kind = PointerEvent::Kind::Release;
+            ev.x = px;
+            ev.y = py;
+            ev.button = btn;
+            on_pointer_event_(ev);
+        }
+        emit_click_at(px, py, btn);
+    }
+
     void PointerInput::emit_click_at(double px, double py, MouseButton btn) {
         if (btn != MouseButton::Left || !on_slot_click_) {
             return;
         }
 
         for (const auto& slot : app_slots_) {
-            if (point_in_rect(px, py, slot.rect)) {
+            if (!slot.rect.empty() && slot.rect.contains(px, py)) {
                 on_slot_click_(slot);
                 break;
             }

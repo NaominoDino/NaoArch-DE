@@ -1,6 +1,8 @@
 #define STB_IMAGE_IMPLEMENTATION
 #include "stb_image.h"
 #include "render/background_renderer.hpp"
+#include "render/background_shaders.hpp"
+#include "render/gl_program.hpp"
 
 #include <ios>
 #include <iostream>
@@ -8,50 +10,6 @@
 #include <string>
 
 namespace nao::render {
-    namespace {
-
-    constexpr const char* kVertexShaderSrc = R"(
-    attribute vec2 a_pos;
-    attribute vec2 a_uv;
-    varying vec2 v_uv;
-
-    void main() {
-        v_uv = a_uv;
-        gl_Position = vec4(a_pos, 0.0, 1.0);
-    }
-    )";
-
-    constexpr const char* kFragmentShaderSrc = R"(
-    precision mediump float;
-    uniform sampler2D u_tex;
-    varying vec2 v_uv;
-
-    void main() {
-        gl_FragColor = texture2D(u_tex, v_uv);
-    }
-    )";
-
-    GLuint compile_shader(GLenum type, const char* src) {
-        GLuint shader = glCreateShader(type);
-        if (shader == 0) {
-            throw std::runtime_error("BackgroundRenderer: glCreateShader failed");
-        }
-        glShaderSource(shader, 1, &src, nullptr);
-        glCompileShader(shader);
-
-        GLint compiled = 0;
-        glGetShaderiv(shader, GL_COMPILE_STATUS, &compiled);
-        if (!compiled) {
-            char log[512]{};
-            glGetShaderInfoLog(shader, sizeof(log), nullptr, log);
-            glDeleteShader(shader);
-            throw std::runtime_error(std::string("BackgroundRenderer: shader compile error: ") + log);
-        }
-        return shader;
-    }
-
-    } // namespace
-
     BackgroundRenderer::BackgroundRenderer(const std::string& png_path) {
         try {
             init_shaders();
@@ -68,39 +26,12 @@ namespace nao::render {
     }
 
     void BackgroundRenderer::init_shaders() {
-        GLuint vs = compile_shader(GL_VERTEX_SHADER, kVertexShaderSrc);
-        GLuint fs = 0;
-        try {
-            fs = compile_shader(GL_FRAGMENT_SHADER, kFragmentShaderSrc);
-        } catch (...) {
-            glDeleteShader(vs);
-            throw;
-        }
-
-        program_ = glCreateProgram();
-        if (program_ == 0) {
-            glDeleteShader(fs);
-            glDeleteShader(vs);
-            throw std::runtime_error("BackgroundRenderer: glCreateProgram failed");
-        }
-
-        glAttachShader(program_, vs);
-        glAttachShader(program_, fs);
-        glLinkProgram(program_);
-
-        glDeleteShader(vs);
-        glDeleteShader(fs);
-
-        GLint linked = 0;
-        glGetProgramiv(program_, GL_LINK_STATUS, &linked);
-        if (!linked) {
-            char log[512]{};
-            glGetProgramInfoLog(program_, sizeof(log), nullptr, log);
-            glDeleteProgram(program_);
-            program_ = 0;
-            throw std::runtime_error(std::string("BackgroundRenderer: program link error: ") + log);
-        }
-
+        program_ = gl::link_program(
+            shaders::kBackgroundVertexShader,
+            shaders::kBackgroundFragmentShader,
+            {},
+            "BackgroundRenderer"
+        );
         pos_loc_ = glGetAttribLocation(program_, "a_pos");
         uv_loc_ = glGetAttribLocation(program_, "a_uv");
         tex_loc_ = glGetUniformLocation(program_, "u_tex");
@@ -165,10 +96,7 @@ namespace nao::render {
             return;
         }
 
-        glDisable(GL_DEPTH_TEST);
-        glDisable(GL_SCISSOR_TEST);
-        glDisable(GL_CULL_FACE);
-
+        gl::set_2d_overlay_state(false);
         glUseProgram(program_);
 
         glActiveTexture(GL_TEXTURE0);

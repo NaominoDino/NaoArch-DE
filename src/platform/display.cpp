@@ -3,7 +3,9 @@
 #include <fcntl.h>
 #include <unistd.h>
 
-#include <array>
+#include <algorithm>
+#include <cstdlib>
+#include <filesystem>
 #include <stdexcept>
 #include <string>
 #include <utility>
@@ -22,46 +24,121 @@ namespace nao::platform {
             }
             return 60;
         }
+
+        std::vector<std::string> build_card_candidates(const std::string& preferred_path) {
+            std::vector<std::string> paths;
+            auto add_unique = [&](const std::string& p) {
+                if (!p.empty() && std::find(paths.begin(), paths.end(), p) == paths.end()) {
+                    paths.push_back(p);
+                }
+            };
+
+            add_unique(preferred_path);
+
+            std::vector<std::pair<int, std::string>> discovered;
+            std::error_code ec;
+            if (std::filesystem::exists("/dev/dri", ec)) {
+                for (const auto& entry : std::filesystem::directory_iterator("/dev/dri", ec)) {
+                    if (ec) {
+                        break;
+                    }
+                    const std::string name = entry.path().filename().string();
+                    if (name.rfind("card", 0) == 0 && name.size() > 4) {
+                        char* end = nullptr;
+                        const long idx = std::strtol(name.c_str() + 4, &end, 10);
+                        if (end != name.c_str() + 4 && *end == '\0' && idx >= 0) {
+                            discovered.emplace_back(static_cast<int>(idx), entry.path().string());
+                        }
+                    }
+                }
+            }
+
+            std::sort(discovered.begin(), discovered.end(), [](const auto& a, const auto& b) {
+                return a.first < b.first;
+            });
+            for (const auto& [_, p] : discovered) {
+                add_unique(p);
+            }
+
+            for (int i = 0; i < 8; ++i) {
+                add_unique("/dev/dri/card" + std::to_string(i));
+            }
+            return paths;
+        }
+
+        drmModeConnector* find_connected_connector(int drm_fd, drmModeRes* resources) {
+            for (int i = 0; i < resources->count_connectors; ++i) {
+                drmModeConnector* conn = drmModeGetConnector(drm_fd, resources->connectors[i]);
+                if (!conn) {
+                    continue;
+                }
+                if (conn->connection == DRM_MODE_CONNECTED && conn->count_modes > 0) {
+                    return conn;
+                }
+                drmModeFreeConnector(conn);
+            }
+            return nullptr;
+        }
+
+        uint32_t select_crtc_for_connector(int drm_fd, drmModeRes* resources, drmModeConnector* conn) {
+            if (conn->encoder_id != 0) {
+                if (drmModeEncoder* enc = drmModeGetEncoder(drm_fd, conn->encoder_id)) {
+                    const uint32_t crtc = enc->crtc_id;
+                    drmModeFreeEncoder(enc);
+                    if (crtc != 0) {
+                        return crtc;
+                    }
+                }
+            }
+
+            for (int e = 0; e < conn->count_encoders; ++e) {
+                drmModeEncoder* enc = drmModeGetEncoder(drm_fd, conn->encoders[e]);
+                if (!enc) {
+                    continue;
+                }
+                for (int c = 0; c < resources->count_crtcs; ++c) {
+                    if ((enc->possible_crtcs & (1u << c)) != 0) {
+                        const uint32_t crtc = resources->crtcs[c];
+                        drmModeFreeEncoder(enc);
+                        return crtc;
+                    }
+                }
+                drmModeFreeEncoder(enc);
+            }
+            return 0;
+        }
+
+        drmModeModeInfo pick_initial_mode(drmModeConnector* conn) noexcept {
+            for (int i = 0; i < conn->count_modes; ++i) {
+                if ((conn->modes[i].type & DRM_MODE_TYPE_PREFERRED) != 0) {
+                    return conn->modes[i];
+                }
+            }
+            return conn->modes[0];
+        }
     } // namespace
 
     DrmDisplay::DrmDisplay(std::string card_path)
         : card_path_(std::move(card_path)) {
         try {
             init_drm();
-            init_gbm_and_egl();
+            gl_ctx_ = std::make_unique<GbmEglContext>(drm_fd_, mode_.hdisplay, mode_.vdisplay);
         } catch (...) {
-            cleanup_egl();
-            cleanup_gbm();
+            gl_ctx_.reset();
             cleanup_drm();
             throw;
         }
     }
 
     DrmDisplay::~DrmDisplay() {
-        cleanup_egl();
-        cleanup_gbm();
+        gl_ctx_.reset();
         cleanup_drm();
     }
 
     void DrmDisplay::init_drm() {
-        const std::array<std::string, 8> candidates = {
-            card_path_,
-            "/dev/dri/card1",
-            "/dev/dri/card0",
-            "/dev/dri/card2",
-            "/dev/dri/card3",
-            "/dev/dri/card4",
-            "/dev/dri/card5",
-            "/dev/dri/card6"
-        };
-
-        bool found = false;
+        const auto candidates = build_card_candidates(card_path_);
 
         for (const auto& path : candidates) {
-            if (path.empty()) {
-                continue;
-            }
-
             cleanup_drm();
             drm_fd_ = open(path.c_str(), O_RDWR | O_CLOEXEC);
             if (drm_fd_ < 0) {
@@ -73,221 +150,36 @@ namespace nao::platform {
                 continue;
             }
 
-            drmModeConnector* connected = nullptr;
-            for (int i = 0; i < resources->count_connectors; ++i) {
-                drmModeConnector* candidate = drmModeGetConnector(drm_fd_, resources->connectors[i]);
-                if (!candidate) {
-                    continue;
-                }
-                if (candidate->connection == DRM_MODE_CONNECTED && candidate->count_modes > 0) {
-                    connected = candidate;
-                    break;
-                }
-                drmModeFreeConnector(candidate);
-            }
-
+            drmModeConnector* connected = find_connected_connector(drm_fd_, resources);
             if (!connected) {
                 drmModeFreeResources(resources);
                 continue;
             }
 
-            card_path_ = path;
-            connector_id_ = connected->connector_id;
-            mode_ = connected->modes[0];
-            crtc_id_ = 0;
+            const uint32_t crtc = select_crtc_for_connector(drm_fd_, resources, connected);
+            if (crtc != 0) {
+                card_path_ = path;
+                connector_id_ = connected->connector_id;
+                crtc_id_ = crtc;
+                mode_ = pick_initial_mode(connected);
 
-            connector_modes_.clear();
-            connector_modes_.reserve(static_cast<size_t>(connected->count_modes));
-            for (int m = 0; m < connected->count_modes; ++m) {
-                connector_modes_.push_back(connected->modes[m]);
-            }
-
-            if (connected->encoder_id != 0) {
-                drmModeEncoder* encoder = drmModeGetEncoder(drm_fd_, connected->encoder_id);
-                if (encoder) {
-                    if (encoder->crtc_id != 0) {
-                        crtc_id_ = encoder->crtc_id;
-                    }
-                    drmModeFreeEncoder(encoder);
+                connector_modes_.clear();
+                connector_modes_.reserve(static_cast<size_t>(connected->count_modes));
+                for (int m = 0; m < connected->count_modes; ++m) {
+                    connector_modes_.push_back(connected->modes[m]);
                 }
-            }
 
-            if (crtc_id_ == 0 && resources->count_crtcs > 0) {
-                for (int e = 0; e < connected->count_encoders && crtc_id_ == 0; ++e) {
-                    drmModeEncoder* encoder = drmModeGetEncoder(drm_fd_, connected->encoders[e]);
-                    if (!encoder) {
-                        continue;
-                    }
-                    for (int c = 0; c < resources->count_crtcs; ++c) {
-                        if ((encoder->possible_crtcs & (1u << c)) != 0) {
-                            crtc_id_ = resources->crtcs[c];
-                            break;
-                        }
-                    }
-                    drmModeFreeEncoder(encoder);
-                }
+                drmModeFreeConnector(connected);
+                drmModeFreeResources(resources);
+                return;
             }
 
             drmModeFreeConnector(connected);
             drmModeFreeResources(resources);
-
-            if (crtc_id_ != 0) {
-                found = true;
-                break;
-            }
         }
 
-        if (!found) {
-            cleanup_drm();
-            throw std::runtime_error("DrmDisplay: no connected DRM display with modes found");
-        }
-    }
-
-    void DrmDisplay::init_gbm_and_egl() {
-        gbm_device_ = gbm_create_device(drm_fd_);
-        if (!gbm_device_) {
-            throw std::runtime_error("DrmDisplay: gbm_create_device failed");
-        }
-
-        gbm_surface_ = gbm_surface_create(
-            gbm_device_,
-            mode_.hdisplay,
-            mode_.vdisplay,
-            GBM_FORMAT_XRGB8888,
-            GBM_BO_USE_SCANOUT | GBM_BO_USE_RENDERING
-        );
-        if (!gbm_surface_) {
-            throw std::runtime_error("DrmDisplay: gbm_surface_create failed");
-        }
-
-        egl_display_ = eglGetDisplay(reinterpret_cast<EGLNativeDisplayType>(gbm_device_));
-        if (egl_display_ == EGL_NO_DISPLAY) {
-            throw std::runtime_error("DrmDisplay: eglGetDisplay failed");
-        }
-
-        EGLint major = 0;
-        EGLint minor = 0;
-        if (!eglInitialize(egl_display_, &major, &minor)) {
-            throw std::runtime_error("DrmDisplay: eglInitialize failed");
-        }
-
-        if (!eglBindAPI(EGL_OPENGL_ES_API)) {
-            throw std::runtime_error("DrmDisplay: eglBindAPI(EGL_OPENGL_ES_API) failed");
-        }
-
-        const EGLint config_attribs[] = {
-            EGL_RED_SIZE, 8,
-            EGL_GREEN_SIZE, 8,
-            EGL_BLUE_SIZE, 8,
-            EGL_ALPHA_SIZE, 0,
-            EGL_SURFACE_TYPE, EGL_WINDOW_BIT,
-            EGL_RENDERABLE_TYPE, EGL_OPENGL_ES2_BIT,
-            EGL_NONE
-        };
-
-        EGLint num_configs = 0;
-        if (!eglChooseConfig(egl_display_, config_attribs, nullptr, 0, &num_configs) || num_configs < 1) {
-            throw std::runtime_error(
-                "DrmDisplay: eglChooseConfig count failed (eglError=0x" +
-                std::to_string(eglGetError()) + ")"
-            );
-        }
-
-        std::vector<EGLConfig> configs(static_cast<size_t>(num_configs));
-        if (!eglChooseConfig(egl_display_, config_attribs, configs.data(), num_configs, &num_configs) || num_configs < 1) {
-            throw std::runtime_error(
-                "DrmDisplay: eglChooseConfig query failed (eglError=0x" +
-                std::to_string(eglGetError()) + ")"
-            );
-        }
-
-        EGLConfig config = configs[0];
-        for (EGLint i = 0; i < num_configs; ++i) {
-            EGLint native_visual_id = 0;
-            if (eglGetConfigAttrib(egl_display_, configs[i], EGL_NATIVE_VISUAL_ID, &native_visual_id) &&
-                static_cast<uint32_t>(native_visual_id) == GBM_FORMAT_XRGB8888) {
-                config = configs[i];
-                break;
-            }
-        }
-        egl_config_ = config;
-
-        const EGLint context_attribs[] = {
-            EGL_CONTEXT_CLIENT_VERSION, 2,
-            EGL_NONE
-        };
-
-        egl_context_ = eglCreateContext(egl_display_, config, EGL_NO_CONTEXT, context_attribs);
-        if (egl_context_ == EGL_NO_CONTEXT) {
-            throw std::runtime_error("DrmDisplay: eglCreateContext failed");
-        }
-
-        egl_surface_ = eglCreateWindowSurface(
-            egl_display_,
-            config,
-            reinterpret_cast<EGLNativeWindowType>(gbm_surface_),
-            nullptr
-        );
-        if (egl_surface_ == EGL_NO_SURFACE) {
-            throw std::runtime_error(
-                "DrmDisplay: eglCreateWindowSurface failed (eglError=0x" +
-                std::to_string(eglGetError()) + ")"
-            );
-        }
-
-        if (!eglMakeCurrent(egl_display_, egl_surface_, egl_surface_, egl_context_)) {
-            throw std::runtime_error("DrmDisplay: eglMakeCurrent failed");
-        }
-
-        glViewport(0, 0, static_cast<GLsizei>(mode_.hdisplay), static_cast<GLsizei>(mode_.vdisplay));
-    }
-
-    void DrmDisplay::recreate_surface_for_mode() {
-        if (egl_display_ != EGL_NO_DISPLAY && egl_surface_ != EGL_NO_SURFACE) {
-            eglMakeCurrent(egl_display_, EGL_NO_SURFACE, EGL_NO_SURFACE, EGL_NO_CONTEXT);
-            eglDestroySurface(egl_display_, egl_surface_);
-            egl_surface_ = EGL_NO_SURFACE;
-        }
-
-        if (current_fb_id_ != 0 && drm_fd_ >= 0) {
-            drmModeRmFB(drm_fd_, current_fb_id_);
-            current_fb_id_ = 0;
-        }
-        if (current_bo_ && gbm_surface_) {
-            gbm_surface_release_buffer(gbm_surface_, current_bo_);
-            current_bo_ = nullptr;
-        }
-        if (gbm_surface_) {
-            gbm_surface_destroy(gbm_surface_);
-            gbm_surface_ = nullptr;
-        }
-
-        gbm_surface_ = gbm_surface_create(
-            gbm_device_,
-            mode_.hdisplay,
-            mode_.vdisplay,
-            GBM_FORMAT_XRGB8888,
-            GBM_BO_USE_SCANOUT | GBM_BO_USE_RENDERING
-        );
-        if (!gbm_surface_) {
-            throw std::runtime_error("DrmDisplay: gbm_surface_create failed on mode change");
-        }
-
-        egl_surface_ = eglCreateWindowSurface(
-            egl_display_,
-            egl_config_,
-            reinterpret_cast<EGLNativeWindowType>(gbm_surface_),
-            nullptr
-        );
-        if (egl_surface_ == EGL_NO_SURFACE) {
-            throw std::runtime_error("DrmDisplay: eglCreateWindowSurface failed on mode change");
-        }
-
-        if (!eglMakeCurrent(egl_display_, egl_surface_, egl_surface_, egl_context_)) {
-            throw std::runtime_error("DrmDisplay: eglMakeCurrent failed on mode change");
-        }
-
-        glViewport(0, 0, static_cast<GLsizei>(mode_.hdisplay), static_cast<GLsizei>(mode_.vdisplay));
+        cleanup_drm();
+        throw std::runtime_error("DrmDisplay: no connected DRM display with modes found");
     }
 
     uint32_t DrmDisplay::width() const noexcept {
@@ -334,21 +226,20 @@ namespace nao::platform {
         }
 
         mode_ = *best;
-        recreate_surface_for_mode();
+        release_front_fb();
+        if (gl_ctx_) {
+            gl_ctx_->recreate_surface(mode_.hdisplay, mode_.vdisplay);
+        }
         return true;
     }
 
     void DrmDisplay::present_frame() {
-        if (egl_display_ == EGL_NO_DISPLAY || egl_surface_ == EGL_NO_SURFACE || !gbm_surface_) {
+        if (!gl_ctx_ || drm_fd_ < 0) {
             return;
         }
 
-        if (!eglSwapBuffers(egl_display_, egl_surface_)) {
-            return;
-        }
-
-        gbm_bo* bo = gbm_surface_lock_front_buffer(gbm_surface_);
-        if (!bo) {
+        gbm_bo* bo = nullptr;
+        if (!gl_ctx_->swap_and_lock_front_buffer(bo) || !bo) {
             return;
         }
 
@@ -358,12 +249,7 @@ namespace nao::platform {
 
         if (drmModeAddFB(drm_fd_, mode_.hdisplay, mode_.vdisplay, 24, 32, stride, handle, &fb_id) == 0) {
             if (drmModeSetCrtc(drm_fd_, crtc_id_, fb_id, 0, 0, &connector_id_, 1, &mode_) == 0) {
-                if (current_fb_id_ != 0 && drm_fd_ >= 0) {
-                    drmModeRmFB(drm_fd_, current_fb_id_);
-                }
-                if (current_bo_ && gbm_surface_) {
-                    gbm_surface_release_buffer(gbm_surface_, current_bo_);
-                }
+                release_front_fb();
                 current_fb_id_ = fb_id;
                 current_bo_ = bo;
                 return;
@@ -371,45 +257,24 @@ namespace nao::platform {
             drmModeRmFB(drm_fd_, fb_id);
         }
 
-        gbm_surface_release_buffer(gbm_surface_, bo);
+        gl_ctx_->release_buffer(bo);
     }
 
-    void DrmDisplay::cleanup_egl() {
-        if (egl_display_ != EGL_NO_DISPLAY) {
-            eglMakeCurrent(egl_display_, EGL_NO_SURFACE, EGL_NO_SURFACE, EGL_NO_CONTEXT);
-            if (egl_context_ != EGL_NO_CONTEXT) {
-                eglDestroyContext(egl_display_, egl_context_);
-                egl_context_ = EGL_NO_CONTEXT;
-            }
-            if (egl_surface_ != EGL_NO_SURFACE) {
-                eglDestroySurface(egl_display_, egl_surface_);
-                egl_surface_ = EGL_NO_SURFACE;
-            }
-            eglTerminate(egl_display_);
-            egl_display_ = EGL_NO_DISPLAY;
-        }
-    }
-
-    void DrmDisplay::cleanup_gbm() {
-        if (current_bo_ && gbm_surface_) {
-            gbm_surface_release_buffer(gbm_surface_, current_bo_);
-            current_bo_ = nullptr;
-        }
-        if (gbm_surface_) {
-            gbm_surface_destroy(gbm_surface_);
-            gbm_surface_ = nullptr;
-        }
-        if (gbm_device_) {
-            gbm_device_destroy(gbm_device_);
-            gbm_device_ = nullptr;
-        }
-    }
-
-    void DrmDisplay::cleanup_drm() {
+    void DrmDisplay::release_front_fb() noexcept {
         if (current_fb_id_ != 0 && drm_fd_ >= 0) {
             drmModeRmFB(drm_fd_, current_fb_id_);
             current_fb_id_ = 0;
         }
+        if (current_bo_) {
+            if (gl_ctx_) {
+                gl_ctx_->release_buffer(current_bo_);
+            }
+            current_bo_ = nullptr;
+        }
+    }
+
+    void DrmDisplay::cleanup_drm() noexcept {
+        release_front_fb();
         if (drm_fd_ >= 0) {
             close(drm_fd_);
             drm_fd_ = -1;

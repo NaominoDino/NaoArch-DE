@@ -1,4 +1,6 @@
 #include "render/font_atlas.hpp"
+#include "render/gl_program.hpp"
+#include "render/text_shaders.hpp"
 
 #include <algorithm>
 #include <cstring>
@@ -7,43 +9,6 @@
 
 namespace nao::render {
     namespace {
-    constexpr const char* kTextVertexShader = R"(
-        attribute vec2 a_pos;
-        attribute vec2 a_uv;
-        varying vec2 v_uv;
-        void main() {
-            v_uv = a_uv;
-            gl_Position = vec4(a_pos, 0.0, 1.0);
-        }
-    )";
-
-    constexpr const char* kTextFragmentShader = R"(
-        precision mediump float;
-        varying vec2 v_uv;
-        uniform sampler2D u_tex;
-        uniform vec4 u_color;
-        void main() {
-            float alpha = texture2D(u_tex, v_uv).a;
-            gl_FragColor = vec4(u_color.rgb, u_color.a * alpha);
-        }
-    )";
-
-    GLuint compile_shader(GLenum type, const char* src) {
-        const GLuint s = glCreateShader(type);
-        glShaderSource(s, 1, &src, nullptr);
-        glCompileShader(s);
-
-        GLint ok = GL_FALSE;
-        glGetShaderiv(s, GL_COMPILE_STATUS, &ok);
-        if (!ok) {
-            char log[512]{};
-            glGetShaderInfoLog(s, sizeof(log), nullptr, log);
-            std::cerr << "FontAtlas shader error: " << log << "\n";
-            glDeleteShader(s);
-            return 0;
-        }
-        return s;
-    }
 
     bool next_utf8_codepoint(const std::string& text, size_t& i, char32_t& out) noexcept {
         if (i >= text.size()) {
@@ -225,32 +190,13 @@ namespace nao::render {
     }
 
     bool FontAtlas::init_gl_program() {
-        const GLuint vs = compile_shader(GL_VERTEX_SHADER, kTextVertexShader);
-        const GLuint fs = compile_shader(GL_FRAGMENT_SHADER, kTextFragmentShader);
-        if (!vs || !fs) {
-            if (vs) glDeleteShader(vs);
-            if (fs) glDeleteShader(fs);
-            return false;
-        }
-
-        program_ = glCreateProgram();
-        glAttachShader(program_, vs);
-        glAttachShader(program_, fs);
-        glBindAttribLocation(program_, 0, "a_pos");
-        glBindAttribLocation(program_, 1, "a_uv");
-        glLinkProgram(program_);
-
-        glDeleteShader(vs);
-        glDeleteShader(fs);
-
-        GLint linked = GL_FALSE;
-        glGetProgramiv(program_, GL_LINK_STATUS, &linked);
-        if (!linked) {
-            char log[512]{};
-            glGetProgramInfoLog(program_, sizeof(log), nullptr, log);
-            std::cerr << "FontAtlas program link error: " << log << "\n";
-            glDeleteProgram(program_);
-            program_ = 0;
+        program_ = gl::try_link_program(
+            shaders::kTextVertexShader,
+            shaders::kTextFragmentShader,
+            {{0, "a_pos"}, {1, "a_uv"}},
+            "FontAtlas"
+        );
+        if (program_ == 0) {
             return false;
         }
 
@@ -284,8 +230,7 @@ namespace nao::render {
             return;
         }
 
-        glEnable(GL_BLEND);
-        glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
+        gl::set_2d_overlay_state(true);
         glUseProgram(program_);
 
         glActiveTexture(GL_TEXTURE0);
@@ -320,10 +265,10 @@ namespace nao::render {
             const float gx1 = gx0 + static_cast<float>(g.width);
             const float gy1 = gy0 + static_cast<float>(g.height);
 
-            const float x0 = (gx0 / static_cast<float>(screen_w)) * 2.0f - 1.0f;
-            const float x1 = (gx1 / static_cast<float>(screen_w)) * 2.0f - 1.0f;
-            const float y_top = 1.0f - (gy0 / static_cast<float>(screen_h)) * 2.0f;
-            const float y_bot = 1.0f - (gy1 / static_cast<float>(screen_h)) * 2.0f;
+            const float x0 = gl::to_ndc_x(gx0, screen_w);
+            const float x1 = gl::to_ndc_x(gx1, screen_w);
+            const float y_top = gl::to_ndc_y(gy0, screen_h);
+            const float y_bot = gl::to_ndc_y(gy1, screen_h);
 
             verts.push_back({x0, y_top, g.u0, g.v0});
             verts.push_back({x0, y_bot, g.u0, g.v1});

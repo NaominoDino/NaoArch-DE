@@ -10,6 +10,10 @@ namespace nao::model {
         int w = 0;
         int h = 0;
 
+        [[nodiscard]] constexpr bool empty() const noexcept {
+            return w <= 0 || h <= 0;
+        }
+
         [[nodiscard]] constexpr bool contains(double px, double py) const noexcept {
             return px >= static_cast<double>(x) &&
                 px < static_cast<double>(x + w) &&

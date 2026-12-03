@@ -1,7 +1,9 @@
 #pragma once
 
+#include "compositor/hover.hpp"
 #include "compositor/views/settings_window_shader.hpp"
 #include "compositor/widgets/dropdown.hpp"
+#include "compositor/widgets/settings.hpp"
 #include "compositor/widgets/slider.hpp"
 #include "compositor/window.hpp"
 #include "interface/i_display.hpp"
@@ -96,6 +98,7 @@ namespace nao::shell {
 
         void rebuild_layout();
         void activate_setting_row(const std::string& key);
+        void close_other_dropdowns(const DropdownOption* keep_open) noexcept;
 
         BottomBarConfig bar_cfg_;
         BottomBarChangedCallback on_bottom_bar_changed_;
@@ -106,16 +109,16 @@ namespace nao::shell {
         SettingsPage active_page_ = SettingsPage::BottomBar;
         int nav_width_ = 210;
         int nav_item_height_ = 44;
-        int hovered_nav_index_ = -1;
-        int hovered_row_index_ = -1;
-        int active_slider_index_ = -1;
+        HoverTracker nav_hover_;
+        HoverTracker row_hover_;
+        SettingsWidget* capturing_widget_ = nullptr;
 
         SettingsWindowShader rect_shader_;
 
         std::vector<NavEntry> nav_items_;
         std::vector<RowEntry> rows_;
-        std::vector<DropdownOption> dropdowns_;
-        std::vector<SliderControl> sliders_;
+        std::vector<std::unique_ptr<SettingsWidget>> widgets_;
+        std::vector<DropdownOption*> dropdowns_;
 
         RgbaColor sidebar_bg_{0.06f, 0.08f, 0.12f, 0.98f};
         RgbaColor content_bg_{0.10f, 0.13f, 0.18f, 0.98f};

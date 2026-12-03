@@ -1,4 +1,5 @@
 #include "compositor/widgets/slider.hpp"
+
 #include <algorithm>
 #include <cmath>
 
@@ -15,15 +16,12 @@ namespace nao::shell {
         ValueChangedCallback on_changed,
         std::shared_ptr<nao::render::FontAtlas> font_atlas
     )
-        : key_(std::move(key)),
-        label_(std::move(label)),
-        min_value_(min_value),
-        max_value_(std::max(min_value, max_value)),
-        step_(std::max(1, step)),
-        unit_(std::move(unit)),
-        bounds_(bounds),
-        on_changed_(std::move(on_changed)),
-        font_atlas_(std::move(font_atlas)) {
+        : SettingsWidget(std::move(key), std::move(label), bounds, std::move(font_atlas)),
+          min_value_(min_value),
+          max_value_(std::max(min_value, max_value)),
+          step_(std::max(1, step)),
+          unit_(std::move(unit)),
+          on_changed_(std::move(on_changed)) {
         set_value(value);
     }
 
@@ -110,15 +108,7 @@ namespace nao::shell {
             return;
         }
 
-        rect_shader.draw_rect(
-            screen_w,
-            screen_h,
-            bounds_.x,
-            bounds_.y,
-            bounds_.w,
-            bounds_.h,
-            (hovered_ || dragging_) ? hover_color_ : bg_color_
-        );
+        draw_row_container(screen_w, screen_h, rect_shader, hovered_ || dragging_);
 
         const nao::model::Rect tr = track_rect();
         rect_shader.draw_rect(screen_w, screen_h, tr.x, tr.y, tr.w, tr.h, track_bg_);
@@ -141,23 +131,15 @@ namespace nao::shell {
         const int thumb_y = bounds_.y + (bounds_.h - thumb_h) / 2;
         rect_shader.draw_rect(screen_w, screen_h, thumb_x, thumb_y, thumb_w, thumb_h, thumb_color_);
 
+        draw_label_text(screen_w, screen_h, static_cast<float>(tr.x - 12));
+
         if (font_atlas_ && font_atlas_->valid()) {
             const float fh = static_cast<float>(font_atlas_->pixel_height());
             const float ty = static_cast<float>(bounds_.y) + (static_cast<float>(bounds_.h) - fh) * 0.5f;
-
-            font_atlas_->draw_text(
-                screen_w,
-                screen_h,
-                label_,
-                static_cast<float>(bounds_.x + 14),
-                ty,
-                text_color_
-            );
-
             const std::string val_str = std::to_string(value_) + unit_;
             const float val_w = font_atlas_->measure_text_width(val_str);
             const float vx = static_cast<float>(tr.x - 12) - val_w;
-            font_atlas_->draw_text(screen_w, screen_h, val_str, vx, ty, value_color_);
+            font_atlas_->draw_text(screen_w, screen_h, val_str, vx, ty, slider_value_color_);
         }
     }
 } // namespace nao::shell

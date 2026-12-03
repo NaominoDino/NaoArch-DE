@@ -25,11 +25,15 @@ namespace nao::platform {
         void handle_touch_motion(libinput_event_touch* tev);
         void handle_touch_up(libinput_event_touch* tev);
 
-        double x() const noexcept { return x_; }
-        double y() const noexcept { return y_; }
+        [[nodiscard]] double x() const noexcept { return x_; }
+        [[nodiscard]] double y() const noexcept { return y_; }
 
     private:
+        void clamp_position() noexcept;
+        bool update_touch_position(libinput_event_touch* tev) noexcept;
         void emit_motion();
+        void emit_press(double px, double py, MouseButton btn);
+        void emit_release(double px, double py, MouseButton btn);
         void emit_click_at(double px, double py, MouseButton btn);
 
         int screen_w_ = 0;

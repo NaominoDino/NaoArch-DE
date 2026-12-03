@@ -59,3 +59,19 @@ All notable changes to **NaoArch-DE** are documented in this file.
 
 ### Fixed
 - **Out-of-Bounds Dropdown Focus:** Added `contains_popup`, `contains_any_open_popup`, and `has_open_dropdown` so dropdown popups extending outside `SettingsWindow` retain pointer hover, click selection, and input focus without closing prematurely or triggering underlying slots.
+
+## [0.0.3] - 2026-12-03
+
+### Added
+- **Shared GLES2 / 2D Rendering Infrastructure (`render/gl_program.hpp`)**: Centralized shader compilation and program linking (`try_link_program`), screen-to-NDC coordinate helpers (`to_ndc_x`, `to_ndc_y`), screen quad generation (`build_screen_quad`), and 2D overlay GL state management (`set_2d_overlay_state`).
+- **GBM / EGL Context Module (`platform/gbm_egl_context.hpp`, `platform/gbm_egl_context.cpp`)**: Extracted GBM device/surface creation, EGL initialization/config/context setup, mode surface recreation, and front-buffer swap/lock/release lifecycle out of `DrmDisplay`.
+- **Shared Config & File Parsing Module (`config/config_parse.hpp`, `config/config_parse.cpp`)**: Added reusable `read_trimmed_file`, `trim`, `to_lower`, `strip_comment_outside_quotes`, `unquote`, `parse_bool`, `parse_int`, and `parse_rgba_array` utilities.
+- **Bottom Bar Painter (`shell/bottom_bar/bottom_bar_painter.hpp`, `shell/bottom_bar/bottom_bar_painter.cpp`)**: Separated 2D primitive/circle/ring/corner/outline/icon GL drawing and VBO management from slot layout, hover state, and icon loading in `BottomBar`.
+
+### Changed
+- **Renderers & Shaders**: Aligned `BackgroundRenderer`, `CursorRenderer`, `FontAtlas`, and `SettingsWindowShader` with the shared `render/gl_program.hpp` helpers.
+- **DRM Display (`platform/display.hpp`, `platform/display.cpp`)**: Replaced hardcoded card probing in `init_drm()` with dynamic `/dev/dri/card*` candidate discovery, preferred-mode selection, and helper-based connector/CRTC selection, while delegating EGL/GBM surface lifecycle to `GbmEglContext`.
+- **Input Handling (`platform/input_handler.hpp`, `platform/input_handler.cpp`, `platform/input/pointer_input.hpp`, `platform/input/pointer_input.cpp`, `platform/input/keyboard_input.hpp`, `platform/input/keyboard_input.cpp`)**: Consolidated pointer/touch position clamping, touch coordinate transformation, press/release/click emission, and `Rect::empty()` / `Rect::contains()` hit-testing.
+- **Power Provider (`platform/power.hpp`, `platform/power.cpp`)**: Reused `nao::config::read_trimmed_file`, replaced throwing capacity parsing with `std::from_chars`, and added fallback formatting handling in `SysfsPowerProvider::format_clock`.
+- **Shell & Layout (`shell/top_bar.cpp`, `shell/bottom_bar/bottom_bar.cpp`, `shell/bottom_bar/bottom_bar_config_loader.cpp`, `shell/layout.cpp`)**: Migrated `TopBar` and `BottomBar` to shared GL helpers and `Rect::empty()`, extracted slot/icon helpers, and delegated config parsing to `nao::config`.
+- **Model & Interface Layer (`model/`, `interface/`)**: Tidied core domain/interface types and geometry helpers (`Rect::empty()`, `Rect::contains()`, `DisplayMode`, `IDisplay`, `IInputSource`, `ILayoutEngine`, `IPowerProvider`).
