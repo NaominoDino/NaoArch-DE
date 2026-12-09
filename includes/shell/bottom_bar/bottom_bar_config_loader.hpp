@@ -21,14 +21,21 @@ namespace nao::shell {
         Corners
     };
 
+    enum class BarBackgroundMode {
+        Full,
+        Spatial
+    };
+
     struct BottomBarConfig {
         bool enabled = true;
         int height = 60;
         int icon_size = 36;
         int spacing = 14;
+        int transparency = 10;
 
         SlotShape shape = SlotShape::Box;
         HoverStyle hover_style = HoverStyle::Pill;
+        BarBackgroundMode background_mode = BarBackgroundMode::Full;
 
         int circle_segments = 24;
         int hover_padding = 4;

@@ -51,6 +51,7 @@ add_executable(naoarch-de
     # //bottom_bar
     src/shell/bottom_bar/bottom_bar_config_loader.cpp
     src/shell/bottom_bar/bottom_bar_painter.cpp
+    src/shell/bottom_bar/bottom_bar_spatial.cpp
     src/shell/bottom_bar/bottom_bar.cpp
 )
 

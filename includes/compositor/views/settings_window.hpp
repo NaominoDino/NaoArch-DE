@@ -9,6 +9,7 @@
 #include "interface/i_display.hpp"
 #include "render/font_atlas.hpp"
 #include "shell/bottom_bar/bottom_bar_config_loader.hpp"
+#include "shell/top_bar.hpp"
 
 #include <cstdint>
 #include <functional>
@@ -19,6 +20,7 @@
 namespace nao::shell {
     enum class SettingsPage {
         General,
+        TopBar,
         BottomBar,
         Display,
         Input
@@ -39,6 +41,7 @@ namespace nao::shell {
 
     class SettingsWindow final : public Window {
     public:
+        using TopBarChangedCallback = std::function<void(const TopBarConfig&)>;
         using BottomBarChangedCallback = std::function<void(const BottomBarConfig&)>;
         using DisplayChangedCallback = std::function<void(const DisplaySettingsState&)>;
 
@@ -48,7 +51,9 @@ namespace nao::shell {
             BottomBarChangedCallback on_bottom_bar_changed = {},
             std::shared_ptr<nao::render::FontAtlas> font_atlas = {},
             DisplaySettingsState display_state = {},
-            DisplayChangedCallback on_display_changed = {}
+            DisplayChangedCallback on_display_changed = {},
+            TopBarConfig top_bar_config = {},
+            TopBarChangedCallback on_top_bar_changed = {}
         );
         ~SettingsWindow() override;
 
@@ -59,6 +64,12 @@ namespace nao::shell {
 
         void set_font_atlas(std::shared_ptr<nao::render::FontAtlas> font_atlas) noexcept {
             font_atlas_ = std::move(font_atlas);
+        }
+
+        void set_top_bar_config(const TopBarConfig& cfg);
+        const TopBarConfig& top_bar_config() const noexcept { return top_bar_cfg_; }
+        void set_on_top_bar_changed(TopBarChangedCallback cb) {
+            on_top_bar_changed_ = std::move(cb);
         }
 
         void set_bottom_bar_config(const BottomBarConfig& cfg);
@@ -72,13 +83,17 @@ namespace nao::shell {
 
         void set_active_page(SettingsPage page) noexcept;
         SettingsPage active_page() const noexcept { return active_page_; }
+        void scroll_by(int dy) noexcept;
+        void set_scroll_y(int y) noexcept;
+        int scroll_y() const noexcept { return scroll_y_; }
+        int max_scroll_y() const noexcept { return max_scroll_y_; }
 
         bool has_open_dropdown() const noexcept;
         bool contains_any_open_popup(double px, double py) const noexcept;
 
         bool handle_pointer_move(double px, double py) override;
         bool handle_pointer_press(double px, double py) override;
-        bool handle_pointer_wheel(double delta_y) noexcept;
+        bool handle_pointer_wheel(double delta_y) noexcept override;
         void handle_pointer_release() noexcept;
         void draw(int screen_w, int screen_h) const override;
 
@@ -97,9 +112,13 @@ namespace nao::shell {
         };
 
         void rebuild_layout();
+        void update_scrollbar_rects() noexcept;
+        bool fits_in_content_pane(const nao::model::Rect& r) const noexcept;
         void activate_setting_row(const std::string& key);
         void close_other_dropdowns(const DropdownOption* keep_open) noexcept;
 
+        TopBarConfig top_bar_cfg_;
+        TopBarChangedCallback on_top_bar_changed_;
         BottomBarConfig bar_cfg_;
         BottomBarChangedCallback on_bottom_bar_changed_;
         std::shared_ptr<nao::render::FontAtlas> font_atlas_;
@@ -107,6 +126,15 @@ namespace nao::shell {
         DisplayChangedCallback on_display_changed_;
 
         SettingsPage active_page_ = SettingsPage::BottomBar;
+        int scroll_y_ = 0;
+        int max_scroll_y_ = 0;
+        nao::model::Rect content_pane_rect_{};
+        nao::model::Rect scrollbar_track_rect_{};
+        nao::model::Rect scrollbar_thumb_rect_{};
+        bool dragging_scrollbar_ = false;
+        double drag_start_py_ = 0.0;
+        int drag_start_scroll_y_ = 0;
+
         int nav_width_ = 210;
         int nav_item_height_ = 44;
         HoverTracker nav_hover_;

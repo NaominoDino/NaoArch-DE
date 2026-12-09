@@ -224,13 +224,28 @@ namespace nao::render {
         const std::string& text,
         float x,
         float y,
-        const nao::shell::RgbaColor& color
+        const nao::shell::RgbaColor& color,
+        bool clip_vertically,
+        float clip_top,
+        float clip_bottom
     ) const {
         if (!valid_ || text.empty() || screen_w <= 0 || screen_h <= 0) {
             return;
         }
 
+        const GLboolean scissor_was_enabled = glIsEnabled(GL_SCISSOR_TEST);
+        GLint prev_scissor[4]{0, 0, 0, 0};
+        if (scissor_was_enabled) {
+            glGetIntegerv(GL_SCISSOR_BOX, prev_scissor);
+        }
+
         gl::set_2d_overlay_state(true);
+
+        if (scissor_was_enabled) {
+            glEnable(GL_SCISSOR_TEST);
+            glScissor(prev_scissor[0], prev_scissor[1], prev_scissor[2], prev_scissor[3]);
+        }
+
         glUseProgram(program_);
 
         glActiveTexture(GL_TEXTURE0);
@@ -251,6 +266,8 @@ namespace nao::render {
         std::vector<Vertex> verts;
         verts.reserve(text.size() * 6);
 
+        const bool has_clip_range = clip_vertically && (clip_bottom > clip_top);
+
         size_t i = 0;
         char32_t cp = 0;
         while (next_utf8_codepoint(text, i, cp)) {
@@ -260,23 +277,43 @@ namespace nao::render {
             }
             const GlyphMetrics& g = it->second;
 
-            const float gx0 = cursor_x + static_cast<float>(g.bearing_x);
-            const float gy0 = baseline_y - static_cast<float>(g.bearing_y);
-            const float gx1 = gx0 + static_cast<float>(g.width);
-            const float gy1 = gy0 + static_cast<float>(g.height);
+            float gx0 = cursor_x + static_cast<float>(g.bearing_x);
+            float gy0 = baseline_y - static_cast<float>(g.bearing_y);
+            float gx1 = gx0 + static_cast<float>(g.width);
+            float gy1 = gy0 + static_cast<float>(g.height);
+            float qv0 = g.v0;
+            float qv1 = g.v1;
+
+            if (has_clip_range && g.height > 0) {
+                if (gy1 <= clip_top || gy0 >= clip_bottom) {
+                    cursor_x += static_cast<float>(g.advance_px);
+                    continue;
+                }
+                const float orig_h = std::max(1e-5f, gy1 - gy0);
+                if (gy0 < clip_top) {
+                    const float t0 = std::clamp((clip_top - gy0) / orig_h, 0.0f, 1.0f);
+                    qv0 = g.v0 + (g.v1 - g.v0) * t0;
+                    gy0 = clip_top;
+                }
+                if (gy1 > clip_bottom) {
+                    const float t1 = std::clamp((clip_bottom - (baseline_y - static_cast<float>(g.bearing_y))) / orig_h, 0.0f, 1.0f);
+                    qv1 = g.v0 + (g.v1 - g.v0) * t1;
+                    gy1 = clip_bottom;
+                }
+            }
 
             const float x0 = gl::to_ndc_x(gx0, screen_w);
             const float x1 = gl::to_ndc_x(gx1, screen_w);
             const float y_top = gl::to_ndc_y(gy0, screen_h);
             const float y_bot = gl::to_ndc_y(gy1, screen_h);
 
-            verts.push_back({x0, y_top, g.u0, g.v0});
-            verts.push_back({x0, y_bot, g.u0, g.v1});
-            verts.push_back({x1, y_bot, g.u1, g.v1});
+            verts.push_back({x0, y_top, g.u0, qv0});
+            verts.push_back({x0, y_bot, g.u0, qv1});
+            verts.push_back({x1, y_bot, g.u1, qv1});
 
-            verts.push_back({x0, y_top, g.u0, g.v0});
-            verts.push_back({x1, y_bot, g.u1, g.v1});
-            verts.push_back({x1, y_top, g.u1, g.v0});
+            verts.push_back({x0, y_top, g.u0, qv0});
+            verts.push_back({x1, y_bot, g.u1, qv1});
+            verts.push_back({x1, y_top, g.u1, qv0});
 
             cursor_x += static_cast<float>(g.advance_px);
         }

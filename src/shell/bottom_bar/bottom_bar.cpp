@@ -1,4 +1,5 @@
 #include "shell/bottom_bar/bottom_bar.hpp"
+#include "shell/bottom_bar/bottom_bar_spatial.hpp"
 #include "shell/icon_paths.hpp"
 #include "stb_image.h"
 
@@ -118,6 +119,7 @@ namespace nao::shell {
         const BottomBarConfig& config
     )
         : screen_w_(screen_w), screen_h_(screen_h), config_(config) {
+        set_transparency(config_.transparency);
         try {
             painter_ = std::make_unique<BottomBarPainter>(screen_w_, screen_h_, config_);
             load_icons(apps);
@@ -142,9 +144,14 @@ namespace nao::shell {
 
     void BottomBar::set_config(const BottomBarConfig& config) noexcept {
         config_ = config;
+        set_transparency(config_.transparency);
         if (painter_) {
             painter_->set_config(config_);
         }
+    }
+
+    void BottomBar::set_transparency(int transparency_percent) noexcept {
+        config_.transparency = std::clamp(transparency_percent, 0, 100);
     }
 
     void BottomBar::set_hovered_slot(std::string slot_id) {
@@ -281,8 +288,25 @@ namespace nao::shell {
             return;
         }
 
+        const RgbaColor bar_bg = apply_transparency(config_.bar_bg, config_.transparency);
+
         painter_->begin_overlay();
-        painter_->draw_rect(bottom_bar.x, bottom_bar.y, bottom_bar.w, bottom_bar.h, config_.bar_bg);
+
+        if (config_.background_mode == BarBackgroundMode::Spatial) {
+            const nao::model::Rect spatial_rect =
+                compute_spatial_bar_rect(bottom_bar, app_slots, config_);
+            if (!spatial_rect.empty()) {
+                painter_->draw_rect(
+                    spatial_rect.x,
+                    spatial_rect.y,
+                    spatial_rect.w,
+                    spatial_rect.h,
+                    bar_bg
+                );
+            }
+        } else {
+            painter_->draw_rect(bottom_bar.x, bottom_bar.y, bottom_bar.w, bottom_bar.h, bar_bg);
+        }
 
         for (size_t i = 0; i < app_slots.size(); ++i) {
             const GLuint icon_tex = (i < icon_textures_.size()) ? icon_textures_[i] : 0;

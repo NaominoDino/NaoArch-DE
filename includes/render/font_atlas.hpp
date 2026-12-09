@@ -44,7 +44,10 @@ namespace nao::render {
             const std::string& text,
             float x,
             float y,
-            const nao::shell::RgbaColor& color
+            const nao::shell::RgbaColor& color,
+            bool clip_vertically = false,
+            float clip_top = 0.0f,
+            float clip_bottom = 0.0f
         ) const;
 
     private:

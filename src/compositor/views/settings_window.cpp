@@ -16,6 +16,14 @@ namespace nao::shell {
         return idx == 1 ? SlotShape::Circle : SlotShape::Box;
     }
 
+    int bg_mode_index(BarBackgroundMode m) noexcept {
+        return m == BarBackgroundMode::Spatial ? 1 : 0;
+    }
+
+    BarBackgroundMode bg_mode_from_index(int idx) noexcept {
+        return idx == 1 ? BarBackgroundMode::Spatial : BarBackgroundMode::Full;
+    }
+
     struct OptionList {
         std::vector<std::string> items;
         int selected_index = 0;
@@ -100,9 +108,13 @@ namespace nao::shell {
         BottomBarChangedCallback on_bottom_bar_changed,
         std::shared_ptr<nao::render::FontAtlas> font_atlas,
         DisplaySettingsState display_state,
-        DisplayChangedCallback on_display_changed
+        DisplayChangedCallback on_display_changed,
+        TopBarConfig top_bar_config,
+        TopBarChangedCallback on_top_bar_changed
     )
         : Window("settings", "Settings", bounds),
+        top_bar_cfg_(top_bar_config),
+        on_top_bar_changed_(std::move(on_top_bar_changed)),
         bar_cfg_(bottom_bar_config),
         on_bottom_bar_changed_(std::move(on_bottom_bar_changed)),
         font_atlas_(std::move(font_atlas)),
@@ -112,6 +124,11 @@ namespace nao::shell {
     }
 
     SettingsWindow::~SettingsWindow() = default;
+
+    void SettingsWindow::set_top_bar_config(const TopBarConfig& cfg) {
+        top_bar_cfg_ = cfg;
+        rebuild_layout();
+    }
 
     void SettingsWindow::set_bottom_bar_config(const BottomBarConfig& cfg) {
         bar_cfg_ = cfg;
@@ -126,10 +143,67 @@ namespace nao::shell {
     void SettingsWindow::set_active_page(SettingsPage page) noexcept {
         if (active_page_ != page) {
             active_page_ = page;
+            scroll_y_ = 0;
+            dragging_scrollbar_ = false;
             row_hover_.clear();
             capturing_widget_ = nullptr;
             rebuild_layout();
         }
+    }
+
+    void SettingsWindow::set_scroll_y(int y) noexcept {
+        if (max_scroll_y_ <= 0) {
+            if (scroll_y_ != 0) {
+                scroll_y_ = 0;
+                rebuild_layout();
+            }
+            return;
+        }
+        const int clamped = std::clamp(y, 0, max_scroll_y_);
+        if (clamped != scroll_y_) {
+            scroll_y_ = clamped;
+            rebuild_layout();
+        }
+    }
+
+    void SettingsWindow::scroll_by(int dy) noexcept {
+        set_scroll_y(scroll_y_ + dy);
+    }
+
+    bool SettingsWindow::fits_in_content_pane(const nao::model::Rect& r) const noexcept {
+        if (r.w <= 0 || r.h <= 0 || content_pane_rect_.w <= 0 || content_pane_rect_.h <= 0) {
+            return false;
+        }
+        const int pane_top = content_pane_rect_.y;
+        const int pane_bottom = content_pane_rect_.y + content_pane_rect_.h;
+        return (r.y + r.h) > pane_top && r.y < pane_bottom;
+    }
+
+    void SettingsWindow::update_scrollbar_rects() noexcept {
+        const int pane_top = bounds_.y + 12;
+        const int pane_bottom = bounds_.y + bounds_.h - 16;
+        const int view_h = std::max(1, pane_bottom - pane_top);
+        const int pane_x = bounds_.x + nav_width_ + 20;
+        const int pane_w = std::max(120, bounds_.w - nav_width_ - 46);
+
+        content_pane_rect_ = nao::model::Rect{pane_x, pane_top, pane_w, view_h};
+
+        if (max_scroll_y_ <= 0) {
+            scrollbar_track_rect_ = nao::model::Rect{};
+            scrollbar_thumb_rect_ = nao::model::Rect{};
+            dragging_scrollbar_ = false;
+            return;
+        }
+
+        const int track_x = pane_x + pane_w + 6;
+        constexpr int kTrackW = 8;
+        scrollbar_track_rect_ = nao::model::Rect{track_x, pane_top, kTrackW, view_h};
+
+        const int total_h = view_h + max_scroll_y_;
+        const int thumb_h = std::max(24, (view_h * view_h) / std::max(1, total_h));
+        const int max_travel = std::max(1, view_h - thumb_h);
+        const int thumb_y = pane_top + (scroll_y_ * max_travel) / max_scroll_y_;
+        scrollbar_thumb_rect_ = nao::model::Rect{track_x, thumb_y, kTrackW, thumb_h};
     }
 
     bool SettingsWindow::has_open_dropdown() const noexcept {
@@ -161,6 +235,7 @@ namespace nao::shell {
     void SettingsWindow::rebuild_layout() {
         nav_items_ = {
             {SettingsPage::General, "General", {}},
+            {SettingsPage::TopBar, "Top Bar", {}},
             {SettingsPage::BottomBar, "Bottom Bar", {}},
             {SettingsPage::Display, "Display", {}},
             {SettingsPage::Input, "Input", {}},
@@ -180,9 +255,12 @@ namespace nao::shell {
         dropdowns_.clear();
         capturing_widget_ = nullptr;
 
+        const int pane_top = bounds_.y + 12;
+        const int pane_bottom = bounds_.y + bounds_.h - 16;
+        const int view_h = std::max(1, pane_bottom - pane_top);
         const int pane_x = bounds_.x + nav_width_ + 20;
-        const int pane_w = std::max(120, bounds_.w - nav_width_ - 40);
-        int row_y = bounds_.y + 20;
+        const int pane_w = std::max(120, bounds_.w - nav_width_ - 46);
+        int raw_y = pane_top;
         constexpr int kRowH = 48;
         constexpr int kRowGap = 10;
 
@@ -191,9 +269,9 @@ namespace nao::shell {
                 std::move(key),
                 std::move(label),
                 std::move(value),
-                nao::model::Rect{pane_x, row_y, pane_w, kRowH}
+                nao::model::Rect{pane_x, raw_y, pane_w, kRowH}
             });
-            row_y += kRowH + kRowGap;
+            raw_y += kRowH + kRowGap;
         };
 
         auto add_dropdown = [&](
@@ -208,13 +286,13 @@ namespace nao::shell {
                 std::move(label),
                 std::move(options),
                 selected_index,
-                nao::model::Rect{pane_x, row_y, pane_w, kRowH},
+                nao::model::Rect{pane_x, raw_y, pane_w, kRowH},
                 std::move(on_changed),
                 font_atlas_
             );
             dropdowns_.push_back(dd.get());
             widgets_.push_back(std::move(dd));
-            row_y += kRowH + kRowGap;
+            raw_y += kRowH + kRowGap;
         };
 
         auto add_slider = [&](
@@ -235,11 +313,17 @@ namespace nao::shell {
                 cur_val,
                 step,
                 std::move(unit),
-                nao::model::Rect{pane_x, row_y, pane_w, kRowH},
+                nao::model::Rect{pane_x, raw_y, pane_w, kRowH},
                 std::move(on_changed),
                 font_atlas_
             ));
-            row_y += kRowH + kRowGap;
+            raw_y += kRowH + kRowGap;
+        };
+
+        auto notify_top_bar_changed = [&]() {
+            if (on_top_bar_changed_) {
+                on_top_bar_changed_(top_bar_cfg_);
+            }
         };
 
         auto notify_bar_changed = [&]() {
@@ -255,6 +339,21 @@ namespace nao::shell {
         };
 
         switch (active_page_) {
+            case SettingsPage::TopBar:
+                add_slider(
+                    "top_bar.transparency",
+                    "Transparency",
+                    0,
+                    100,
+                    top_bar_cfg_.transparency,
+                    5,
+                    "%",
+                    [this, notify_top_bar_changed](int val) {
+                        top_bar_cfg_.transparency = val;
+                        notify_top_bar_changed();
+                    }
+                );
+                break;
             case SettingsPage::BottomBar:
                 add_row("bar.enabled", "Enabled", bar_cfg_.enabled ? "true" : "false");
                 add_dropdown(
@@ -264,6 +363,29 @@ namespace nao::shell {
                     shape_index(bar_cfg_.shape),
                     [this, notify_bar_changed](int idx, const std::string&) {
                         bar_cfg_.shape = shape_from_index(idx);
+                        notify_bar_changed();
+                    }
+                );
+                add_slider(
+                    "bar.transparency",
+                    "Transparency",
+                    0,
+                    100,
+                    bar_cfg_.transparency,
+                    5,
+                    "%",
+                    [this, notify_bar_changed](int val) {
+                        bar_cfg_.transparency = val;
+                        notify_bar_changed();
+                    }
+                );
+                add_dropdown(
+                    "bar.background_mode",
+                    "Background",
+                    {"full", "spatial"},
+                    bg_mode_index(bar_cfg_.background_mode),
+                    [this, notify_bar_changed](int idx, const std::string&) {
+                        bar_cfg_.background_mode = bg_mode_from_index(idx);
                         notify_bar_changed();
                     }
                 );
@@ -361,6 +483,26 @@ namespace nao::shell {
                 add_row("input.exit_key", "Exit Key", "Escape");
                 break;
         }
+
+        const int total_content_h = std::max(0, (raw_y - kRowGap) - pane_top);
+        max_scroll_y_ = std::max(0, total_content_h - view_h);
+        scroll_y_ = std::clamp(scroll_y_, 0, max_scroll_y_);
+
+        if (scroll_y_ > 0) {
+            for (auto& row : rows_) {
+                row.rect.y -= scroll_y_;
+            }
+            for (auto& widget : widgets_) {
+                if (widget == nullptr) {
+                    continue;
+                }
+                auto wb = widget->bounds();
+                wb.y -= scroll_y_;
+                widget->set_bounds(wb);
+            }
+        }
+
+        update_scrollbar_rects();
     }
 
     void SettingsWindow::activate_setting_row(const std::string& key) {
@@ -374,6 +516,14 @@ namespace nao::shell {
     }
 
     bool SettingsWindow::handle_pointer_move(double px, double py) {
+        if (dragging_scrollbar_) {
+            const int max_travel = std::max(1, scrollbar_track_rect_.h - scrollbar_thumb_rect_.h);
+            const double dy = py - drag_start_py_;
+            const int delta_scroll = static_cast<int>((dy * static_cast<double>(max_scroll_y_)) / static_cast<double>(max_travel));
+            set_scroll_y(drag_start_scroll_y_ + delta_scroll);
+            return true;
+        }
+
         if (capturing_widget_ != nullptr) {
             capturing_widget_->handle_pointer_move(px, py);
             return true;
@@ -394,7 +544,12 @@ namespace nao::shell {
 
         if (in_win && !in_popup) {
             nav_hover_.update(nav_items_.data(), nav_items_.size(), px, py);
-            row_hover_.update(rows_.data(), rows_.size(), px, py);
+            for (size_t i = 0; i < rows_.size(); ++i) {
+                if (fits_in_content_pane(rows_[i].rect) && rows_[i].rect.contains(px, py)) {
+                    row_hover_.update(rows_.data(), rows_.size(), px, py);
+                    break;
+                }
+            }
         }
 
         for (auto& widget : widgets_) {
@@ -402,7 +557,7 @@ namespace nao::shell {
                 if (dynamic_cast<DropdownOption*>(widget.get()) != nullptr) {
                     widget->handle_pointer_move(px, py);
                 }
-            } else {
+            } else if (fits_in_content_pane(widget->bounds()) || widget->is_open()) {
                 widget->handle_pointer_move(px, py);
             }
         }
@@ -419,11 +574,15 @@ namespace nao::shell {
                 widget->close();
             }
             capturing_widget_ = nullptr;
+            dragging_scrollbar_ = false;
             return false;
         }
 
         auto try_press_widget = [&](SettingsWidget& widget, bool popup_only) -> bool {
             if (popup_only && !widget.contains_popup(px, py)) {
+                return false;
+            }
+            if (!popup_only && !fits_in_content_pane(widget.bounds()) && !widget.is_open()) {
                 return false;
             }
             if (!widget.handle_pointer_press(px, py)) {
@@ -444,6 +603,28 @@ namespace nao::shell {
             }
         }
 
+        if (max_scroll_y_ > 0 && scrollbar_track_rect_.contains(px, py)) {
+            close_other_dropdowns(nullptr);
+            if (scrollbar_thumb_rect_.contains(px, py)) {
+                dragging_scrollbar_ = true;
+                drag_start_py_ = py;
+                drag_start_scroll_y_ = scroll_y_;
+            } else {
+                const int max_travel = std::max(1, scrollbar_track_rect_.h - scrollbar_thumb_rect_.h);
+                const int target_thumb_y = std::clamp(
+                    static_cast<int>(py) - scrollbar_thumb_rect_.h / 2,
+                    scrollbar_track_rect_.y,
+                    scrollbar_track_rect_.y + max_travel
+                );
+                const int next_scroll = ((target_thumb_y - scrollbar_track_rect_.y) * max_scroll_y_) / max_travel;
+                set_scroll_y(next_scroll);
+                dragging_scrollbar_ = true;
+                drag_start_py_ = py;
+                drag_start_scroll_y_ = scroll_y_;
+            }
+            return true;
+        }
+
         for (const auto& nav : nav_items_) {
             if (nav.rect.contains(px, py)) {
                 set_active_page(nav.page);
@@ -458,7 +639,7 @@ namespace nao::shell {
         }
 
         for (const auto& row : rows_) {
-            if (row.rect.contains(px, py)) {
+            if (fits_in_content_pane(row.rect) && row.rect.contains(px, py)) {
                 activate_setting_row(row.key);
                 return true;
             }
@@ -473,10 +654,16 @@ namespace nao::shell {
                 return true;
             }
         }
+        if (max_scroll_y_ > 0 && delta_y != 0.0) {
+            const int step = static_cast<int>(-delta_y * 36.0);
+            scroll_by(step != 0 ? step : (delta_y > 0.0 ? -36 : 36));
+            return true;
+        }
         return false;
     }
 
     void SettingsWindow::handle_pointer_release() noexcept {
+        dragging_scrollbar_ = false;
         for (auto& widget : widgets_) {
             widget->handle_pointer_release();
         }
@@ -517,9 +704,35 @@ namespace nao::shell {
             }
         }
 
+        const int clip_top = content_pane_rect_.y;
+        const int clip_bottom = content_pane_rect_.y + content_pane_rect_.h;
+
+        const GLint scissor_x = std::max(0, bounds_.x + nav_width_);
+        const GLint scissor_w = std::max(0, bounds_.w - nav_width_);
+        const GLint scissor_h = std::max(0, clip_bottom - clip_top);
+        const GLint scissor_y = std::max(0, screen_h - clip_bottom);
+        const bool use_scissor = (scissor_w > 0 && scissor_h > 0);
+
+        auto apply_pane_scissor = [&]() {
+            if (use_scissor) {
+                glEnable(GL_SCISSOR_TEST);
+                glScissor(scissor_x, scissor_y, scissor_w, scissor_h);
+            }
+        };
+
+        auto clear_pane_scissor = [&]() {
+            if (use_scissor) {
+                glDisable(GL_SCISSOR_TEST);
+            }
+        };
+
         for (size_t i = 0; i < rows_.size(); ++i) {
             const auto& row = rows_[i];
+            if (!fits_in_content_pane(row.rect)) {
+                continue;
+            }
             const bool is_hovered = (static_cast<int>(i) == row_hover_.hovered_index());
+            apply_pane_scissor();
             draw_rect(
                 row.rect.x,
                 row.rect.y,
@@ -527,14 +740,25 @@ namespace nao::shell {
                 row.rect.h,
                 is_hovered ? row_hover_bg_ : row_bg_
             );
+            clear_pane_scissor();
         }
 
         for (const auto& widget : widgets_) {
-            if (const auto* dd = dynamic_cast<const DropdownOption*>(widget.get())) {
+            if (widget == nullptr) {
+                continue;
+            }
+            const auto& wb = widget->bounds();
+            const auto* dd = dynamic_cast<const DropdownOption*>(widget.get());
+            if (!fits_in_content_pane(wb) && !(dd != nullptr && dd->is_open())) {
+                continue;
+            }
+            apply_pane_scissor();
+            if (dd != nullptr) {
                 dd->draw_base(screen_w, screen_h, rect_shader_);
             } else {
                 widget->draw(screen_w, screen_h, rect_shader_);
             }
+            clear_pane_scissor();
         }
 
         if (font_atlas_ && font_atlas_->valid()) {
@@ -556,20 +780,57 @@ namespace nao::shell {
             }
 
             for (const auto& row : rows_) {
+                if (!fits_in_content_pane(row.rect)) {
+                    continue;
+                }
                 const float ty = static_cast<float>(row.rect.y) + (static_cast<float>(row.rect.h) - fh) * 0.5f;
+                apply_pane_scissor();
                 font_atlas_->draw_text(
                     screen_w,
                     screen_h,
                     row.label,
                     static_cast<float>(row.rect.x + 14),
                     ty,
-                    text_color_
+                    text_color_,
+                    true,
+                    static_cast<float>(clip_top),
+                    static_cast<float>(clip_bottom)
                 );
 
                 const float val_w = font_atlas_->measure_text_width(row.value);
                 const float vx = static_cast<float>(row.rect.x + row.rect.w - 14) - val_w;
-                font_atlas_->draw_text(screen_w, screen_h, row.value, vx, ty, value_color_);
+                font_atlas_->draw_text(
+                    screen_w,
+                    screen_h,
+                    row.value,
+                    vx,
+                    ty,
+                    value_color_,
+                    true,
+                    static_cast<float>(clip_top),
+                    static_cast<float>(clip_bottom)
+                );
+                clear_pane_scissor();
             }
+        }
+
+        if (max_scroll_y_ > 0 && scrollbar_track_rect_.w > 0 && scrollbar_thumb_rect_.w > 0) {
+            apply_pane_scissor();
+            draw_rect(
+                scrollbar_track_rect_.x,
+                scrollbar_track_rect_.y,
+                scrollbar_track_rect_.w,
+                scrollbar_track_rect_.h,
+                row_bg_
+            );
+            draw_rect(
+                scrollbar_thumb_rect_.x,
+                scrollbar_thumb_rect_.y,
+                scrollbar_thumb_rect_.w,
+                scrollbar_thumb_rect_.h,
+                dragging_scrollbar_ ? text_color_ : accent_color_
+            );
+            clear_pane_scissor();
         }
 
         for (const auto* dd : dropdowns_) {

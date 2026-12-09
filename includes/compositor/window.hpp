@@ -32,6 +32,10 @@ namespace nao::shell {
 
         virtual bool handle_pointer_move(double px, double py);
         virtual bool handle_pointer_press(double px, double py);
+        virtual bool handle_pointer_wheel(double delta_y) noexcept {
+            (void)delta_y;
+            return false;
+        }
 
         virtual void draw(int screen_w, int screen_h) const = 0;
 

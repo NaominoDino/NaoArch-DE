@@ -2,6 +2,7 @@
 #include "config/config_parse.hpp"
 
 #include <algorithm>
+#include <cmath>
 #include <fstream>
 #include <iostream>
 #include <string>
@@ -31,6 +32,17 @@ namespace nao::shell {
         }
         if (low == "corners" || low == "brackets") {
             return HoverStyle::Corners;
+        }
+        return fallback;
+    }
+
+    BarBackgroundMode parse_background_mode(std::string_view val, BarBackgroundMode fallback) {
+        const std::string low = config::to_lower(config::unquote(val));
+        if (low == "full" || low == "fullscreen" || low == "full_width") {
+            return BarBackgroundMode::Full;
+        }
+        if (low == "spatial" || low == "icons" || low == "dock") {
+            return BarBackgroundMode::Spatial;
         }
         return fallback;
     }
@@ -72,11 +84,18 @@ namespace nao::shell {
                 else if (key == "height") cfg.height = std::max(24, config::parse_int(val, cfg.height));
                 else if (key == "icon_size") cfg.icon_size = std::max(12, config::parse_int(val, cfg.icon_size));
                 else if (key == "spacing") cfg.spacing = std::max(0, config::parse_int(val, cfg.spacing));
+                else if (key == "transparency") {
+                    cfg.transparency = std::clamp(config::parse_int(val, cfg.transparency), 0, 100);
+                    cfg.bar_bg.a = 1.0f - (static_cast<float>(cfg.transparency) / 100.0f);
+                }
             }
 
             if (section.empty() || section == "style" || section == "bar") {
                 if (key == "shape") cfg.shape = parse_shape(val, cfg.shape);
                 else if (key == "hover_style") cfg.hover_style = parse_hover_style(val, cfg.hover_style);
+                else if (key == "background_mode" || key == "bg_mode") {
+                    cfg.background_mode = parse_background_mode(val, cfg.background_mode);
+                }
                 else if (key == "circle_segments") cfg.circle_segments = std::clamp(config::parse_int(val, cfg.circle_segments), 8, 96);
                 else if (key == "hover_padding") cfg.hover_padding = std::clamp(config::parse_int(val, cfg.hover_padding), 0, 24);
                 else if (key == "corner_length") cfg.corner_length = std::clamp(config::parse_int(val, cfg.corner_length), 2, 32);
@@ -85,7 +104,12 @@ namespace nao::shell {
             }
 
             if (section.empty() || section == "colors" || section == "bar") {
-                if (key == "bar_bg") cfg.bar_bg = config::parse_rgba_array(val, cfg.bar_bg);
+                if (key == "bar_bg") {
+                    cfg.bar_bg = config::parse_rgba_array(val, cfg.bar_bg);
+                    cfg.transparency = static_cast<int>(
+                        std::lround((1.0f - std::clamp(cfg.bar_bg.a, 0.0f, 1.0f)) * 100.0f)
+                    );
+                }
                 else if (key == "slot_bg") cfg.slot_bg = config::parse_rgba_array(val, cfg.slot_bg);
                 else if (key == "slot_hover_bg") cfg.slot_hover_bg = config::parse_rgba_array(val, cfg.slot_hover_bg);
                 else if (key == "hover_fill") cfg.hover_fill = config::parse_rgba_array(val, cfg.hover_fill);

@@ -92,6 +92,7 @@ int main() {
         nao::platform::SysfsPowerProvider power("BAT0");
         nao::shell::StandardBarLayoutEngine layout_engine;
 
+        nao::shell::TopBarConfig top_bar_cfg{};
         auto bar_cfg = nao::shell::load_bottom_bar_config("config/bottom_bar.toml");
 
         int screen_w = static_cast<int>(display.width());
@@ -111,7 +112,7 @@ int main() {
             {"sysinfo", "System Info", "assets/icons/info.png", "fastfetch", true},
             {"dolphin", "Dolphin", "org.kde.dolphin", "dolphin", false},
             {"firefox", "Firefox", "firefox", "firefox", false},
-            {"settings", "Settings", "preferences-system", "", false}
+            {"settings", "Settings", "assets/icons/settings.png", "", false}
         };
 
         auto layout = layout_engine.compute(screen_w, screen_h, metrics, apps);
@@ -144,7 +145,7 @@ int main() {
             std::cerr << "Font atlas init failed for " << NAO_DEFAULT_FONT_PATH << "\n";
         }
 
-        nao::shell::TopBar top_bar(screen_w, screen_h);
+        nao::shell::TopBar top_bar(screen_w, screen_h, top_bar_cfg);
         nao::shell::BottomBar bottom_bar(screen_w, screen_h, apps, bar_cfg);
         nao::render::CursorRenderer cursor(screen_w, screen_h);
 
@@ -194,6 +195,7 @@ int main() {
                 screen_h = static_cast<int>(display.height());
 
                 top_bar.set_screen_size(screen_w, screen_h);
+                top_bar.set_config(top_bar_cfg);
                 bottom_bar.set_screen_size(screen_w, screen_h);
                 bottom_bar.set_config(bar_cfg);
                 cursor.set_screen_size(screen_w, screen_h);
@@ -213,6 +215,12 @@ int main() {
 
                 std::cout << "[display] applied " << screen_w << "x" << screen_h
                           << "@" << display.refresh_hz() << "Hz\n" << std::flush;
+                needs_redraw.store(true, std::memory_order_relaxed);
+            },
+            top_bar_cfg,
+            [&](const nao::shell::TopBarConfig& updated_top_cfg) {
+                top_bar_cfg = updated_top_cfg;
+                top_bar.set_config(top_bar_cfg);
                 needs_redraw.store(true, std::memory_order_relaxed);
             }
         );
