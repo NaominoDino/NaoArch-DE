@@ -26,9 +26,14 @@ namespace nao::shell {
     }
 
     void SliderControl::set_value(int value) noexcept {
+        if (max_value_ <= min_value_) {
+            value_ = min_value_;
+            return;
+        }
         const int clamped = std::clamp(value, min_value_, max_value_);
-        const int offset = clamped - min_value_;
-        const int snapped = min_value_ + ((offset + step_ / 2) / step_) * step_;
+        const double steps = static_cast<double>(clamped - min_value_) / static_cast<double>(step_);
+        const int snapped_steps = static_cast<int>(std::llround(steps));
+        const int snapped = min_value_ + snapped_steps * step_;
         value_ = std::clamp(snapped, min_value_, max_value_);
     }
 
@@ -53,9 +58,9 @@ namespace nao::shell {
         );
         const double raw = static_cast<double>(min_value_) +
             ratio * static_cast<double>(max_value_ - min_value_);
-        const int rounded = static_cast<int>(std::llround(raw));
-        const int offset = rounded - min_value_;
-        const int snapped = min_value_ + ((offset + step_ / 2) / step_) * step_;
+        const double steps = (raw - static_cast<double>(min_value_)) / static_cast<double>(step_);
+        const int snapped_steps = static_cast<int>(std::llround(steps));
+        const int snapped = min_value_ + snapped_steps * step_;
         return std::clamp(snapped, min_value_, max_value_);
     }
 
@@ -65,8 +70,11 @@ namespace nao::shell {
         if (dragging_) {
             const int prev = value_;
             set_value(value_from_x(px));
-            if (value_ != prev && on_changed_) {
-                on_changed_(value_);
+            if (value_ != prev) {
+                if (on_changed_) {
+                    on_changed_(value_);
+                }
+                notify_any_changed();
             }
             return true;
         }
@@ -93,8 +101,11 @@ namespace nao::shell {
             }
         }
 
-        if (value_ != prev && on_changed_) {
-            on_changed_(value_);
+        if (value_ != prev) {
+            if (on_changed_) {
+                on_changed_(value_);
+            }
+            notify_any_changed();
         }
         return true;
     }

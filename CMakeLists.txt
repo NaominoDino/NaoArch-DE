@@ -20,10 +20,19 @@ add_executable(naoarch-de
     src/main.cpp
     # Compositor
     src/compositor/hover.cpp
+    src/compositor/window_control_bar.cpp
     src/compositor/window.cpp
     # // Views
+    src/compositor/views/settings_window_draw.cpp
     src/compositor/views/settings_window_shader.cpp
     src/compositor/views/settings_window.cpp
+    # // // Settings
+    src/compositor/views/settings/bottom_bar_page.cpp
+    src/compositor/views/settings/display_page.cpp
+    src/compositor/views/settings/general_page.cpp
+    src/compositor/views/settings/input_page.cpp
+    src/compositor/views/settings/settings_common.cpp
+    src/compositor/views/settings/top_bar_page.cpp
     # Config
     src/config/config_parse.cpp
     # // Widgets

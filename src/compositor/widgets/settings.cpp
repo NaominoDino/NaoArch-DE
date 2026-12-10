@@ -47,12 +47,22 @@ namespace nao::shell {
         const float fh = static_cast<float>(font_atlas_->pixel_height());
         const float ty = static_cast<float>(bounds_.y) + (static_cast<float>(bounds_.h) - fh) * 0.5f;
         const float lx = static_cast<float>(bounds_.x + 14);
-        (void)right_limit_x;
+        const float max_right = (right_limit_x > lx)
+            ? right_limit_x
+            : static_cast<float>(bounds_.x + bounds_.w - 14);
+
+        std::string shown = label_;
+        if (font_atlas_->measure_text_width(shown) > (max_right - lx) && shown.size() > 3) {
+            while (shown.size() > 3 && font_atlas_->measure_text_width(shown + "...") > (max_right - lx)) {
+                shown.pop_back();
+            }
+            shown += "...";
+        }
 
         font_atlas_->draw_text(
             screen_w,
             screen_h,
-            label_,
+            shown,
             lx,
             ty,
             text_color_

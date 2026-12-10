@@ -1,43 +1,24 @@
 #pragma once
 
 #include "compositor/hover.hpp"
+#include "compositor/views/settings/settings_common.hpp"
 #include "compositor/views/settings_window_shader.hpp"
-#include "compositor/widgets/dropdown.hpp"
-#include "compositor/widgets/settings.hpp"
-#include "compositor/widgets/slider.hpp"
 #include "compositor/window.hpp"
-#include "interface/i_display.hpp"
+#include "interface/i_display_page.hpp"
+#include "interface/i_settings_page.hpp"
+#include "interface/i_settings_widget.hpp"
+#include "interface/i_top_bar_page.hpp"
 #include "render/font_atlas.hpp"
 #include "shell/bottom_bar/bottom_bar_config_loader.hpp"
 #include "shell/top_bar.hpp"
 
-#include <cstdint>
 #include <functional>
 #include <memory>
 #include <string>
 #include <vector>
 
 namespace nao::shell {
-    enum class SettingsPage {
-        General,
-        TopBar,
-        BottomBar,
-        Display,
-        Input
-    };
-
-    struct SettingItem {
-        std::string key;
-        std::string label;
-        std::string value_text;
-    };
-
-    struct DisplaySettingsState {
-        uint32_t width = 1920;
-        uint32_t height = 1080;
-        uint32_t refresh_hz = 60;
-        std::vector<nao::interface::DisplayMode> available_modes;
-    };
+    struct PageBuildContext;
 
     class SettingsWindow final : public Window {
     public:
@@ -96,26 +77,18 @@ namespace nao::shell {
         bool handle_pointer_wheel(double delta_y) noexcept override;
         void handle_pointer_release() noexcept;
         void draw(int screen_w, int screen_h) const override;
+        void rebuild_layout();
 
     private:
-        struct NavEntry {
-            SettingsPage page;
-            std::string label;
-            nao::model::Rect rect{};
-        };
+        bool handling_pointer_ = false;
+        bool pending_rebuild_ = false;
 
-        struct RowEntry {
-            std::string key;
-            std::string label;
-            std::string value;
-            nao::model::Rect rect{};
-        };
-
-        void rebuild_layout();
-        void update_scrollbar_rects() noexcept;
-        bool fits_in_content_pane(const nao::model::Rect& r) const noexcept;
+        void register_default_pages();
+        const ISettingsPageBuilder* find_page_builder(SettingsPage page) const noexcept;
+        void schedule_or_rebuild();
+        PageBuildContext make_page_context(const nao::model::Rect& pane, int row_h, int row_gap);
         void activate_setting_row(const std::string& key);
-        void close_other_dropdowns(const DropdownOption* keep_open) noexcept;
+        void close_other_dropdowns(const IDropdownOption* keep_open) noexcept;
 
         TopBarConfig top_bar_cfg_;
         TopBarChangedCallback on_top_bar_changed_;
@@ -131,22 +104,21 @@ namespace nao::shell {
         nao::model::Rect content_pane_rect_{};
         nao::model::Rect scrollbar_track_rect_{};
         nao::model::Rect scrollbar_thumb_rect_{};
-        bool dragging_scrollbar_ = false;
-        double drag_start_py_ = 0.0;
-        int drag_start_scroll_y_ = 0;
+        ScrollbarDragState scrollbar_drag_{};
 
         int nav_width_ = 210;
         int nav_item_height_ = 44;
         HoverTracker nav_hover_;
         HoverTracker row_hover_;
-        SettingsWidget* capturing_widget_ = nullptr;
+        ISettingsWidget* capturing_widget_ = nullptr;
 
         SettingsWindowShader rect_shader_;
 
+        std::vector<std::unique_ptr<ISettingsPageBuilder>> page_builders_;
         std::vector<NavEntry> nav_items_;
         std::vector<RowEntry> rows_;
-        std::vector<std::unique_ptr<SettingsWidget>> widgets_;
-        std::vector<DropdownOption*> dropdowns_;
+        std::vector<std::unique_ptr<ISettingsWidget>> widgets_;
+        std::vector<IDropdownOption*> dropdowns_;
 
         RgbaColor sidebar_bg_{0.06f, 0.08f, 0.12f, 0.98f};
         RgbaColor content_bg_{0.10f, 0.13f, 0.18f, 0.98f};

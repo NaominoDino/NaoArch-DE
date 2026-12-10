@@ -1,13 +1,14 @@
 #pragma once
 
 #include "compositor/widgets/settings.hpp"
+#include "interface/i_settings_widget.hpp"
 
 #include <functional>
 
 namespace nao::shell {
-    class SliderControl final : public SettingsWidget {
+    class SliderControl final : public ISliderControl, public SettingsWidget {
     public:
-        using ValueChangedCallback = std::function<void(int value)>;
+        using ValueChangedCallback = ISliderControl::ValueChangedCallback;
 
         SliderControl(
             std::string key,
@@ -22,11 +23,12 @@ namespace nao::shell {
             std::shared_ptr<nao::render::FontAtlas> font_atlas = {}
         );
 
-        int value() const noexcept { return value_; }
-        bool dragging() const noexcept { return dragging_; }
+        int value() const noexcept override { return value_; }
+        bool dragging() const noexcept override { return dragging_; }
         bool is_capturing_pointer() const noexcept override { return dragging_; }
 
-        void set_value(int value) noexcept;
+        void set_value(int value) noexcept override;
+        void set_dragging(bool dragging) noexcept override { dragging_ = dragging; }
 
         bool handle_pointer_move(double px, double py) noexcept override;
         bool handle_pointer_press(double px, double py) override;

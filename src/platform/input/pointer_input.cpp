@@ -6,6 +6,8 @@
 namespace nao::platform {
     namespace {
 
+    constexpr double kClickSlopPx = 6.0;
+
     MouseButton to_mouse_button(uint32_t button_code) noexcept {
         switch (button_code) {
             case BTN_LEFT:
@@ -166,6 +168,12 @@ namespace nao::platform {
     }
 
     void PointerInput::emit_press(double px, double py, MouseButton btn) {
+        if (btn == MouseButton::Left) {
+            left_button_down_ = true;
+            press_x_ = px;
+            press_y_ = py;
+        }
+
         if (!on_pointer_event_) {
             return;
         }
@@ -179,6 +187,15 @@ namespace nao::platform {
     }
 
     void PointerInput::emit_release(double px, double py, MouseButton btn) {
+        const bool was_left_down = (btn == MouseButton::Left) && left_button_down_;
+        const double dx = px - press_x_;
+        const double dy = py - press_y_;
+        const bool within_click_slop = (dx * dx + dy * dy) <= (kClickSlopPx * kClickSlopPx);
+
+        if (btn == MouseButton::Left) {
+            left_button_down_ = false;
+        }
+
         if (on_pointer_event_) {
             PointerEvent ev;
             ev.kind = PointerEvent::Kind::Release;
@@ -187,7 +204,10 @@ namespace nao::platform {
             ev.button = btn;
             on_pointer_event_(ev);
         }
-        emit_click_at(px, py, btn);
+
+        if (was_left_down && within_click_slop) {
+            emit_click_at(px, py, btn);
+        }
     }
 
     void PointerInput::emit_click_at(double px, double py, MouseButton btn) {

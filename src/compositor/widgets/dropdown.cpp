@@ -205,8 +205,11 @@ namespace nao::shell {
                         const bool changed = (idx != selected_index_);
                         selected_index_ = idx;
                         close();
-                        if (changed && on_changed_) {
-                            on_changed_(selected_index_, selected_value());
+                        if (changed) {
+                            if (on_changed_) {
+                                on_changed_(selected_index_, selected_value());
+                            }
+                            notify_any_changed();
                         }
                     }
                 }

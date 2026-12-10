@@ -1,15 +1,16 @@
 #pragma once
 
 #include "compositor/widgets/settings.hpp"
+#include "interface/i_settings_widget.hpp"
 
 #include <functional>
 #include <string>
 #include <vector>
 
 namespace nao::shell {
-    class DropdownOption final : public SettingsWidget {
+    class DropdownOption final : public IDropdownOption, public SettingsWidget {
     public:
-        using ValueChangedCallback = std::function<void(int index, const std::string& value)>;
+        using ValueChangedCallback = IDropdownOption::ValueChangedCallback;
 
         DropdownOption(
             std::string key,
@@ -21,10 +22,10 @@ namespace nao::shell {
             std::shared_ptr<nao::render::FontAtlas> font_atlas = {}
         );
 
-        int selected_index() const noexcept { return selected_index_; }
-        std::string selected_value() const;
+        int selected_index() const noexcept override { return selected_index_; }
+        std::string selected_value() const override;
         bool is_open() const noexcept override { return open_; }
-        bool is_dragging_scrollbar() const noexcept { return dragging_scrollbar_; }
+        bool is_dragging_scrollbar() const noexcept override { return dragging_scrollbar_; }
         bool is_capturing_pointer() const noexcept override { return dragging_scrollbar_; }
 
         void close() noexcept override {
@@ -33,9 +34,9 @@ namespace nao::shell {
             dragging_scrollbar_ = false;
         }
 
-        void set_selected_index(int index) noexcept;
-        void set_options(std::vector<std::string> options, int selected_index = 0);
-        void set_max_visible_items(int count) noexcept;
+        void set_selected_index(int index) noexcept override;
+        void set_options(std::vector<std::string> options, int selected_index = 0) override;
+        void set_max_visible_items(int count) noexcept override;
 
         bool contains_popup(double px, double py) const noexcept override;
         bool handle_pointer_move(double px, double py) noexcept override;
@@ -47,13 +48,13 @@ namespace nao::shell {
             int screen_w,
             int screen_h,
             const SettingsWindowShader& rect_shader
-        ) const;
+        ) const override;
 
         void draw_popup(
             int screen_w,
             int screen_h,
             const SettingsWindowShader& rect_shader
-        ) const;
+        ) const override;
 
         void draw(
             int screen_w,
@@ -82,6 +83,7 @@ namespace nao::shell {
         bool open_ = false;
         int hovered_option_index_ = -1;
 
+        RgbaColor value_color_{0.48f, 0.76f, 1.00f, 1.00f};
         RgbaColor popup_bg_{0.08f, 0.11f, 0.16f, 0.98f};
         RgbaColor popup_hover_{0.19f, 0.27f, 0.40f, 0.98f};
         RgbaColor track_color_{0.11f, 0.15f, 0.21f, 0.95f};

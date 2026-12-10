@@ -41,6 +41,10 @@ namespace nao::platform {
         double x_ = 0.0;
         double y_ = 0.0;
 
+        bool left_button_down_ = false;
+        double press_x_ = 0.0;
+        double press_y_ = 0.0;
+
         std::vector<nao::model::AppSlot> app_slots_;
         PointerEventCallback on_pointer_event_;
         SlotClickCallback on_slot_click_;

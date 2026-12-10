@@ -80,6 +80,21 @@ nao::model::Rect compute_settings_bounds(int screen_w, int screen_h, const nao::
     };
 }
 
+std::vector<nao::shell::DisplayModeInfo> collect_display_modes(
+    const std::vector<nao::interface::DisplayMode>& modes
+) {
+    std::vector<nao::shell::DisplayModeInfo> out;
+    out.reserve(modes.size());
+    for (const auto& m : modes) {
+        out.push_back(nao::shell::DisplayModeInfo{
+            m.width,
+            m.height,
+            m.refresh_hz
+        });
+    }
+    return out;
+}
+
 } // namespace
 
 int main() {
@@ -163,7 +178,7 @@ int main() {
             display.width(),
             display.height(),
             display.refresh_hz(),
-            display.available_modes()
+            collect_display_modes(display.available_modes())
         };
 
         nao::shell::SettingsWindow settings_window(
@@ -210,7 +225,7 @@ int main() {
                     display.width(),
                     display.height(),
                     display.refresh_hz(),
-                    display.available_modes()
+                    collect_display_modes(display.available_modes())
                 });
 
                 std::cout << "[display] applied " << screen_w << "x" << screen_h
