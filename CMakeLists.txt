@@ -20,7 +20,9 @@ add_executable(naoarch-de
     src/main.cpp
     # Compositor
     src/compositor/hover.cpp
+    src/compositor/window_actions.cpp
     src/compositor/window_control_bar.cpp
+    src/compositor/window_controller.cpp
     src/compositor/window.cpp
     # // Views
     src/compositor/views/settings_window_draw.cpp

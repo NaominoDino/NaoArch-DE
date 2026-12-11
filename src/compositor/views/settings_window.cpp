@@ -529,7 +529,7 @@ namespace nao::shell {
                 accent_color_,
                 text_color_,
                 value_color_,
-                fullscreen_,
+                fullscreen(),
                 hovered_control_action_,
                 control_bar_style_,
             }

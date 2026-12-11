@@ -75,3 +75,31 @@ All notable changes to **NaoArch-DE** are documented in this file.
 - **Power Provider (`platform/power.hpp`, `platform/power.cpp`)**: Reused `nao::config::read_trimmed_file`, replaced throwing capacity parsing with `std::from_chars`, and added fallback formatting handling in `SysfsPowerProvider::format_clock`.
 - **Shell & Layout (`shell/top_bar.cpp`, `shell/bottom_bar/bottom_bar.cpp`, `shell/bottom_bar/bottom_bar_config_loader.cpp`, `shell/layout.cpp`)**: Migrated `TopBar` and `BottomBar` to shared GL helpers and `Rect::empty()`, extracted slot/icon helpers, and delegated config parsing to `nao::config`.
 - **Model & Interface Layer (`model/`, `interface/`)**: Tidied core domain/interface types and geometry helpers (`Rect::empty()`, `Rect::contains()`, `DisplayMode`, `IDisplay`, `IInputSource`, `ILayoutEngine`, `IPowerProvider`).
+
+## [0.0.4] - 2026-12-09
+
+### Added
+- **Settings Window & Page Builders (`compositor/views/settings_window.hpp`, `compositor/views/settings_window.cpp`, `compositor/views/settings/`)**: Added `SettingsWindow` with sidebar navigation (`General`, `Top Bar`, `Bottom Bar`, `Display`, `Input`), scrollable content pane, row hover states, and live configuration callbacks.
+- **Slider & Dropdown Widgets (`compositor/widgets/slider.hpp`, `compositor/widgets/slider.cpp`, `compositor/widgets/dropdown.hpp`, `compositor/widgets/dropdown.cpp`, `interface/i_settings_widget.hpp`)**: Added `SliderControl` for numeric/stepped settings (such as bar height, icon size, and slot spacing) and `DropdownOption` for selectable option lists with open/close state, out-of-bounds popup hit-testing (`contains_popup`, `contains_any_open_popup`, `has_open_dropdown`), wheel scrolling, and a draggable/clickable right-side scrollbar.
+- **UTF-8 Font Atlas & Text Rendering (`render/font_atlas.hpp`, `render/font_atlas.cpp`)**: Added FreeType-backed `FontAtlas` rendering with UTF-8 codepoint decoding (`char32_t`), `⌄` (`U+2304`) dropdown indicator support, vertical clipping bounds, and text width measurement (`measure_text_width`).
+- **Settings Shader (`compositor/views/settings_window_shader.hpp`, `compositor/views/settings_window_shader.cpp`)**: Added `SettingsWindowShader` for rendering 2D rectangles in the settings view and shell widgets.
+- **Shared Settings Utilities & Scrollbar Drag Logic (`compositor/views/settings/settings_common.hpp`, `compositor/views/settings/settings_common.cpp`)**: Added `ScrollbarDragState`, `begin_scrollbar_drag`, and `compute_scrollbar_drag_scroll` alongside `compute_scrollbar_geometry`, `rect_overlaps_vertical_pane`, and row/dropdown/slider builder helpers.
+- **Separated Settings Window Rendering (`compositor/views/settings/settings_window_draw.hpp`, `compositor/views/settings/settings_window_draw.cpp`)**: Extracted `SettingsWindowRenderView` and `draw_settings_window` to isolate OpenGL ES 2 overlay drawing, `ScissorGuard` clipping, navigation/row/widget/scrollbar rendering, and dropdown popups from `SettingsWindow`.
+- **Shared Window Control Bar (`compositor/window_control_bar.hpp`, `compositor/window_control_bar.cpp`)**: Added `WindowControlAction`, `WindowControlBarLayout`, `WindowControlBarStyle`, `compute_window_control_bar_layout`, `hit_test_window_control_bar`, and `draw_window_control_bar` for top-bar Minimize, Fullscreen/Restore, and Close controls.
+
+### Changed
+- **Base `Window` Controls & Geometry (`compositor/window.hpp`, `compositor/window.cpp`)**: Added `minimized_`, `fullscreen_`, `restore_bounds_`, `hovered_control_action_`, `title_bar_height()`, `content_bounds()`, `minimize()`, `toggle_fullscreen(...)`, `close()`, `handle_control_bar_move(...)`, and `handle_control_bar_press(...)` so all windows inherit top-bar window actions.
+- **`SettingsWindow` Modularization & Control Bar Integration (`compositor/views/settings_window.hpp`, `compositor/views/settings_window.cpp`)**:
+  - Preserved active slider drag state (`was_dragging_slider` + `set_dragging(true)`) across layout rebuilds and guarded pointer handlers with `RebuildGuard` and `schedule_or_rebuild()`.
+  - Replaced separate scrollbar drag fields with `ScrollbarDragState` and wired `begin_scrollbar_drag` and `compute_scrollbar_drag_scroll`.
+  - Offset sidebar and content pane geometry below `title_bar_height()`, routed title-bar pointer move/press events before inner rows/widgets, and delegated rendering to `draw_settings_window`.
+
+## [0.0.5] - 2026-12-11
+
+### Added
+- **Window Actions Module (`compositor/window_actions.hpp`, `compositor/window_actions.cpp`)**: Added `WindowState` (`bounds`, `restore_bounds`, `has_restore_bounds`, `visible`, `focused`, `minimized`, `fullscreen`) and standalone state helpers `apply_window_minimize`, `apply_window_toggle_fullscreen` (saving and restoring original window bounds), and `apply_window_exit`.
+- **Multi-Window Controller & Title-Bar Dragging (`compositor/window_controller.hpp`, `compositor/window_controller.cpp`)**: Added `WindowController` to coordinate multiple windows, z-order (`bring_to_front`), focus flags (`sync_focus_flags`), display `screen_bounds_` updates, popup checks, pointer routing, back-to-front rendering, and title-bar dragging (`DragState` and `clamp_dragged_bounds`) for non-fullscreen windows.
+
+### Changed
+- **`Window` Base Class (`compositor/window.hpp`, `compositor/window.cpp`)**: Stored `WindowState state_`, exposed `control_bar_style()`, and delegated `minimize()`, `toggle_fullscreen(...)`, and `close()` to `window_actions`.
+- **`SettingsWindow` & Entry Point (`compositor/views/settings_window.cpp`, `src/main.cpp`)**: Updated `SettingsWindow::draw` to read `fullscreen()` from the base class and wired `main.cpp` to manage `SettingsWindow` and display mode resizing through `WindowController`.

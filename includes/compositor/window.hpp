@@ -1,5 +1,6 @@
 #pragma once
 
+#include "compositor/window_actions.hpp"
 #include "compositor/window_control_bar.hpp"
 #include "model/shell_layout.hpp"
 #include "shell/bottom_bar/bottom_bar_config_loader.hpp"
@@ -14,24 +15,28 @@ namespace nao::shell {
 
         Window(const Window&) = delete;
         Window& operator=(const Window&) = delete;
-        Window(Window&&) = default;
-        Window& operator=(Window&&) = default;
+        Window(Window&& other) noexcept;
+        Window& operator=(Window&& other) noexcept;
 
         const std::string& id() const noexcept { return id_; }
         const std::string& title() const noexcept { return title_; }
 
-        void set_bounds(const nao::model::Rect& bounds) noexcept { bounds_ = bounds; }
-        const nao::model::Rect& bounds() const noexcept { return bounds_; }
+        const WindowState& window_state() const noexcept { return state_; }
+        WindowState& window_state() noexcept { return state_; }
+
+        void set_bounds(const nao::model::Rect& bounds) noexcept { state_.bounds = bounds; }
+        const nao::model::Rect& bounds() const noexcept { return state_.bounds; }
 
         void set_visible(bool visible) noexcept;
-        bool visible() const noexcept { return visible_; }
+        bool visible() const noexcept { return state_.visible; }
 
-        void set_focused(bool focused) noexcept { focused_ = focused; }
-        bool focused() const noexcept { return focused_; }
+        void set_focused(bool focused) noexcept { state_.focused = focused; }
+        bool focused() const noexcept { return state_.focused; }
 
-        bool minimized() const noexcept { return minimized_; }
-        bool fullscreen() const noexcept { return fullscreen_; }
+        bool minimized() const noexcept { return state_.minimized; }
+        bool fullscreen() const noexcept { return state_.fullscreen; }
         int title_bar_height() const noexcept { return control_bar_style_.height; }
+        const WindowControlBarStyle& control_bar_style() const noexcept { return control_bar_style_; }
         nao::model::Rect content_bounds() const noexcept;
 
         void minimize() noexcept;
@@ -55,13 +60,12 @@ namespace nao::shell {
 
         std::string id_;
         std::string title_;
-        nao::model::Rect bounds_{};
-        nao::model::Rect restore_bounds_{};
-        bool has_restore_bounds_ = false;
-        bool visible_ = false;
-        bool focused_ = false;
-        bool minimized_ = false;
-        bool fullscreen_ = false;
+        WindowState state_{};
+
+        // References into state_ for backward compatibility with derived classes.
+        nao::model::Rect& bounds_ = state_.bounds;
+        bool& visible_ = state_.visible;
+        bool& focused_ = state_.focused;
 
         WindowControlBarStyle control_bar_style_{};
         WindowControlAction hovered_control_action_ = WindowControlAction::None;

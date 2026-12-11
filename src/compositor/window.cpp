@@ -1,85 +1,98 @@
 #include "compositor/window.hpp"
 
 #include <algorithm>
+#include <utility>
 
 namespace nao::shell {
     Window::Window(std::string id, std::string title, nao::model::Rect bounds)
-        : id_(std::move(id)), title_(std::move(title)), bounds_(bounds) {}
+        : id_(std::move(id)), title_(std::move(title)) {
+        state_.bounds = bounds;
+    }
+
+    Window::Window(Window&& other) noexcept
+        : id_(std::move(other.id_)),
+          title_(std::move(other.title_)),
+          state_(other.state_),
+          control_bar_style_(other.control_bar_style_),
+          hovered_control_action_(other.hovered_control_action_),
+          panel_bg_(other.panel_bg_),
+          border_color_(other.border_color_),
+          border_thickness_(other.border_thickness_) {
+        other.state_ = {};
+        other.hovered_control_action_ = WindowControlAction::None;
+    }
+
+    Window& Window::operator=(Window&& other) noexcept {
+        if (this != &other) {
+            id_ = std::move(other.id_);
+            title_ = std::move(other.title_);
+            state_ = other.state_;
+            control_bar_style_ = other.control_bar_style_;
+            hovered_control_action_ = other.hovered_control_action_;
+            panel_bg_ = other.panel_bg_;
+            border_color_ = other.border_color_;
+            border_thickness_ = other.border_thickness_;
+
+            other.state_ = {};
+            other.hovered_control_action_ = WindowControlAction::None;
+        }
+        return *this;
+    }
 
     void Window::set_visible(bool visible) noexcept {
-        visible_ = visible;
-        if (visible_) {
-            minimized_ = false;
+        state_.visible = visible;
+        if (state_.visible) {
+            state_.minimized = false;
         } else {
             hovered_control_action_ = WindowControlAction::None;
         }
     }
 
     nao::model::Rect Window::content_bounds() const noexcept {
-        const int bar_h = std::min(control_bar_style_.height, bounds_.h);
+        const int bar_h = std::min(control_bar_style_.height, state_.bounds.h);
         return nao::model::Rect{
-            bounds_.x,
-            bounds_.y + bar_h,
-            bounds_.w,
-            std::max(0, bounds_.h - bar_h)
+            state_.bounds.x,
+            state_.bounds.y + bar_h,
+            state_.bounds.w,
+            std::max(0, state_.bounds.h - bar_h)
         };
     }
 
     void Window::minimize() noexcept {
-        minimized_ = true;
-        visible_ = false;
-        focused_ = false;
+        apply_window_minimize(state_);
         hovered_control_action_ = WindowControlAction::None;
     }
 
     void Window::toggle_fullscreen(const nao::model::Rect& screen_bounds) noexcept {
-        if (!fullscreen_) {
-            restore_bounds_ = bounds_;
-            has_restore_bounds_ = true;
-            if (screen_bounds.w > 0 && screen_bounds.h > 0) {
-                bounds_ = screen_bounds;
-            }
-            fullscreen_ = true;
-            minimized_ = false;
-            visible_ = true;
-        } else {
-            if (has_restore_bounds_) {
-                bounds_ = restore_bounds_;
-            }
-            fullscreen_ = false;
-        }
+        apply_window_toggle_fullscreen(state_, screen_bounds);
     }
 
     void Window::close() noexcept {
-        visible_ = false;
-        minimized_ = false;
-        fullscreen_ = false;
-        focused_ = false;
+        apply_window_exit(state_);
         hovered_control_action_ = WindowControlAction::None;
     }
 
     bool Window::contains(double px, double py) const noexcept {
-        if (!visible_) {
+        if (!state_.visible) {
             return false;
         }
-        return bounds_.contains(px, py);
+        return state_.bounds.contains(px, py);
     }
 
     WindowControlAction Window::handle_control_bar_move(double px, double py) noexcept {
-        if (!visible_) {
+        if (!state_.visible) {
             hovered_control_action_ = WindowControlAction::None;
             return WindowControlAction::None;
         }
-        hovered_control_action_ = hit_test_window_control_bar(px, py, bounds_, control_bar_style_);
+        hovered_control_action_ = hit_test_window_control_bar(px, py, state_.bounds, control_bar_style_);
         return hovered_control_action_;
     }
 
     bool Window::handle_control_bar_press(double px, double py, const nao::model::Rect& screen_bounds) noexcept {
-        if (!visible_) {
+        if (!state_.visible) {
             return false;
         }
-        const WindowControlAction action = hit_test_window_control_bar(px, py, bounds_, control_bar_style_);
-        switch (action) {
+        switch (hit_test_window_control_bar(px, py, state_.bounds, control_bar_style_)) {
             case WindowControlAction::Minimize:
                 minimize();
                 return true;
@@ -98,7 +111,7 @@ namespace nao::shell {
     }
 
     bool Window::handle_pointer_move(double px, double py) {
-        if (!visible_) {
+        if (!state_.visible) {
             hovered_control_action_ = WindowControlAction::None;
             return false;
         }
@@ -107,7 +120,7 @@ namespace nao::shell {
     }
 
     bool Window::handle_pointer_press(double px, double py) {
-        if (!visible_) {
+        if (!state_.visible) {
             return false;
         }
         if (handle_control_bar_press(px, py)) {

@@ -1,5 +1,6 @@
-#include "model/shell_layout.hpp"
 #include "compositor/views/settings_window.hpp"
+#include "compositor/window_controller.hpp"
+#include "model/shell_layout.hpp"
 #include "platform/display.hpp"
 #include "platform/input_handler.hpp"
 #include "platform/power.hpp"
@@ -24,6 +25,7 @@
 #include <memory>
 #include <string>
 #include <unistd.h>
+#include <utility>
 #include <vector>
 
 #ifndef NAO_DEFAULT_FONT_PATH
@@ -181,7 +183,9 @@ int main() {
             collect_display_modes(display.available_modes())
         };
 
-        nao::shell::SettingsWindow settings_window(
+        nao::shell::WindowController window_controller(nao::model::Rect{0, 0, screen_w, screen_h});
+
+        auto settings_window_ptr = std::make_unique<nao::shell::SettingsWindow>(
             settings_bounds,
             bar_cfg,
             [&](const nao::shell::BottomBarConfig& updated_cfg) {
@@ -219,14 +223,24 @@ int main() {
                 input.set_screen_size(screen_w, screen_h);
                 input.set_app_slots(layout.app_slots);
 
-                settings_bounds = compute_settings_bounds(screen_w, screen_h, metrics);
-                settings_window.set_bounds(settings_bounds);
-                settings_window.set_display_state(nao::shell::DisplaySettingsState{
-                    display.width(),
-                    display.height(),
-                    display.refresh_hz(),
-                    collect_display_modes(display.available_modes())
-                });
+                window_controller.set_screen_bounds(nao::model::Rect{0, 0, screen_w, screen_h});
+                if (auto* win = window_controller.find_window("settings")) {
+                    if (!win->fullscreen()) {
+                        settings_bounds = compute_settings_bounds(screen_w, screen_h, metrics);
+                        win->set_bounds(settings_bounds);
+                        if (auto* sw = dynamic_cast<nao::shell::SettingsWindow*>(win)) {
+                            sw->rebuild_layout();
+                        }
+                    }
+                    if (auto* sw = dynamic_cast<nao::shell::SettingsWindow*>(win)) {
+                        sw->set_display_state(nao::shell::DisplaySettingsState{
+                            display.width(),
+                            display.height(),
+                            display.refresh_hz(),
+                            collect_display_modes(display.available_modes())
+                        });
+                    }
+                }
 
                 std::cout << "[display] applied " << screen_w << "x" << screen_h
                           << "@" << display.refresh_hz() << "Hz\n" << std::flush;
@@ -240,28 +254,34 @@ int main() {
             }
         );
 
+        window_controller.add_window(std::move(settings_window_ptr));
+
         input.set_on_pointer_event([&](const nao::platform::PointerEvent& ev) {
             if (ev.kind == nao::platform::PointerEvent::Kind::Move) {
-                if (settings_window.visible() && settings_window.handle_pointer_move(ev.x, ev.y)) {
+                const bool popup_open = window_controller.has_any_open_popup();
+                if (window_controller.handle_pointer_move(ev.x, ev.y)) {
                     bottom_bar.set_hovered_slot({});
                     needs_redraw.store(true, std::memory_order_relaxed);
                     return;
                 }
 
-                const std::string next_hovered = find_hovered_slot_id(layout.app_slots, ev.x, ev.y);
-                if (next_hovered != bottom_bar.hovered_slot()) {
-                    bottom_bar.set_hovered_slot(next_hovered);
+                if (!popup_open) {
+                    const std::string next_hovered = find_hovered_slot_id(layout.app_slots, ev.x, ev.y);
+                    if (next_hovered != bottom_bar.hovered_slot()) {
+                        bottom_bar.set_hovered_slot(next_hovered);
+                    }
                 }
                 needs_redraw.store(true, std::memory_order_relaxed);
             } else if (ev.kind == nao::platform::PointerEvent::Kind::Press && ev.button == nao::platform::MouseButton::Left) {
-                if (settings_window.visible() && settings_window.handle_pointer_press(ev.x, ev.y)) {
+                const bool popup_before = window_controller.has_any_open_popup();
+                if (window_controller.handle_pointer_press(ev.x, ev.y)) {
+                    needs_redraw.store(true, std::memory_order_relaxed);
+                } else if (popup_before) {
                     needs_redraw.store(true, std::memory_order_relaxed);
                 }
             } else if (ev.kind == nao::platform::PointerEvent::Kind::Release && ev.button == nao::platform::MouseButton::Left) {
-                if (settings_window.visible()) {
-                    settings_window.handle_pointer_release();
-                    needs_redraw.store(true, std::memory_order_relaxed);
-                }
+                window_controller.handle_pointer_release();
+                needs_redraw.store(true, std::memory_order_relaxed);
             }
         });
 
@@ -272,19 +292,27 @@ int main() {
                       << " ptr=(" << input.pointer().x() << "," << input.pointer().y() << ")\n"
                       << std::flush;
 
-            if (settings_window.visible() && settings_window.contains(input.pointer().x(), input.pointer().y())) {
+            if (window_controller.contains_any_open_popup(input.pointer().x(), input.pointer().y())) {
                 return;
+            }
+            for (const auto& win : window_controller.windows()) {
+                if (win != nullptr && win->contains(input.pointer().x(), input.pointer().y())) {
+                    return;
+                }
             }
 
             if (slot.id == "settings") {
-                const bool next_visible = !settings_window.visible();
-                settings_window.set_visible(next_visible);
-                settings_window.set_focused(next_visible);
-                if (next_visible) {
-                    bottom_bar.set_hovered_slot({});
+                if (auto* win = window_controller.find_window("settings")) {
+                    const bool next_visible = !win->visible();
+                    if (next_visible) {
+                        window_controller.show_window("settings");
+                        bottom_bar.set_hovered_slot({});
+                    } else {
+                        window_controller.hide_window("settings");
+                    }
+                    needs_redraw.store(true, std::memory_order_relaxed);
+                    std::cout << "[settings] visible=" << next_visible << "\n" << std::flush;
                 }
-                needs_redraw.store(true, std::memory_order_relaxed);
-                std::cout << "[settings] visible=" << next_visible << "\n" << std::flush;
                 return;
             }
 
@@ -323,7 +351,7 @@ int main() {
             }
             top_bar.draw(layout.top_bar, clock, bat);
             bottom_bar.draw(layout.bottom_bar, layout.app_slots);
-            settings_window.draw(screen_w, screen_h);
+            window_controller.draw(screen_w, screen_h);
             cursor.draw(input.pointer().x(), input.pointer().y());
             display.present_frame();
         };
