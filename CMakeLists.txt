@@ -14,6 +14,7 @@ pkg_check_modules(NAO_DEPS REQUIRED IMPORTED_TARGET
     libinput
     libudev
     freetype2
+    x11
 )
 
 add_executable(naoarch-de
@@ -23,6 +24,7 @@ add_executable(naoarch-de
     src/compositor/window_actions.cpp
     src/compositor/window_control_bar.cpp
     src/compositor/window_controller.cpp
+    src/compositor/window_priority.cpp
     src/compositor/window.cpp
     # // Views
     src/compositor/views/settings_window_draw.cpp
@@ -46,6 +48,10 @@ add_executable(naoarch-de
     src/platform/gbm_egl_context.cpp
     src/platform/input_handler.cpp
     src/platform/power.cpp
+    src/platform/x11_display.cpp
+    src/platform/x11_event_poller.cpp
+    src/platform/x11_external_window.cpp
+    src/platform/x11_session.cpp
     # //input
     src/platform/input/keyboard_input.cpp
     src/platform/input/pointer_input.cpp

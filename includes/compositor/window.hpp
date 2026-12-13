@@ -24,10 +24,10 @@ namespace nao::shell {
         const WindowState& window_state() const noexcept { return state_; }
         WindowState& window_state() noexcept { return state_; }
 
-        void set_bounds(const nao::model::Rect& bounds) noexcept { state_.bounds = bounds; }
+        virtual void set_bounds(const nao::model::Rect& bounds) noexcept { state_.bounds = bounds; }
         const nao::model::Rect& bounds() const noexcept { return state_.bounds; }
 
-        void set_visible(bool visible) noexcept;
+        virtual void set_visible(bool visible) noexcept;
         bool visible() const noexcept { return state_.visible; }
 
         void set_focused(bool focused) noexcept { state_.focused = focused; }
@@ -39,9 +39,9 @@ namespace nao::shell {
         const WindowControlBarStyle& control_bar_style() const noexcept { return control_bar_style_; }
         nao::model::Rect content_bounds() const noexcept;
 
-        void minimize() noexcept;
+        virtual void minimize() noexcept;
         void toggle_fullscreen(const nao::model::Rect& screen_bounds = {}) noexcept;
-        void close() noexcept;
+        virtual void close() noexcept;
 
         bool contains(double px, double py) const noexcept;
 

@@ -8,29 +8,6 @@ namespace nao::shell {
     WindowController::WindowController(nao::model::Rect screen_bounds) noexcept
         : screen_bounds_(screen_bounds) {}
 
-    void WindowController::set_screen_bounds(const nao::model::Rect& screen_bounds) noexcept {
-        screen_bounds_ = screen_bounds;
-        for (auto& win : windows_) {
-            if (win == nullptr) {
-                continue;
-            }
-            if (win->fullscreen()) {
-                win->set_bounds(screen_bounds_);
-                if (auto* settings = dynamic_cast<SettingsWindow*>(win.get())) {
-                    settings->rebuild_layout();
-                }
-            } else if (win->visible()) {
-                const nao::model::Rect clamped = clamp_dragged_bounds(win->bounds(), *win);
-                if (clamped.x != win->bounds().x || clamped.y != win->bounds().y) {
-                    win->set_bounds(clamped);
-                    if (auto* settings = dynamic_cast<SettingsWindow*>(win.get())) {
-                        settings->rebuild_layout();
-                    }
-                }
-            }
-        }
-    }
-
     int WindowController::find_index(std::string_view id) const noexcept {
         for (size_t i = 0; i < windows_.size(); ++i) {
             if (windows_[i] != nullptr && windows_[i]->id() == id) {
@@ -142,12 +119,38 @@ namespace nao::shell {
         bring_to_front(static_cast<size_t>(idx));
     }
 
+    void WindowController::set_bar_reserves(int top_reserve, int bottom_reserve) noexcept {
+        DesktopWorkArea area = priority_manager_.work_area();
+        area.top_reserve = top_reserve;
+        area.bottom_reserve = bottom_reserve;
+        area.screen_bounds = screen_bounds_;
+        priority_manager_.set_work_area(area);
+        priority_manager_.apply_priority_to_all(windows_);
+    }
+
+    void WindowController::set_screen_bounds(const nao::model::Rect& screen_bounds) noexcept {
+        screen_bounds_ = screen_bounds;
+        DesktopWorkArea area = priority_manager_.work_area();
+        area.screen_bounds = screen_bounds_;
+        priority_manager_.set_work_area(area);
+        priority_manager_.apply_priority_to_all(windows_);
+        for (auto& win : windows_) {
+            if (auto* settings = dynamic_cast<SettingsWindow*>(win.get())) {
+                if (win->visible()) {
+                    settings->rebuild_layout();
+                }
+            }
+        }
+    }
+
     void WindowController::show_window(std::string_view id) noexcept {
         const int idx = find_index(id);
         if (idx < 0) {
             return;
         }
-        windows_[static_cast<size_t>(idx)]->set_visible(true);
+        Window* win = windows_[static_cast<size_t>(idx)].get();
+        win->set_visible(true);
+        priority_manager_.apply_priority_to_window(*win);
         bring_to_front(static_cast<size_t>(idx));
     }
 

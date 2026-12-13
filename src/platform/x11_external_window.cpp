@@ -1,0 +1,140 @@
+#include "platform/x11_external_window.hpp"
+
+#include "compositor/window_control_bar.hpp"
+
+#include <algorithm>
+#include <utility>
+
+namespace nao::shell {
+
+X11ExternalWindow::X11ExternalWindow(
+    std::string id,
+    std::string title,
+    nao::model::Rect bounds,
+    ::Display* dpy,
+    ::Window client_win,
+    std::shared_ptr<nao::render::FontAtlas> font_atlas
+)
+    : Window(std::move(id), std::move(title), bounds),
+      dpy_(dpy),
+      client_win_(client_win),
+      font_atlas_(std::move(font_atlas)) {
+    sync_client_geometry();
+}
+
+X11ExternalWindow::~X11ExternalWindow() noexcept {
+    if (dpy_ != nullptr && client_win_ != 0) {
+        ::XFlush(dpy_);
+    }
+    dpy_ = nullptr;
+    client_win_ = 0;
+}
+
+void X11ExternalWindow::sync_client_geometry() const noexcept {
+    if (dpy_ == nullptr || client_win_ == 0) {
+        return;
+    }
+
+    const int bar_h = std::min(title_bar_height(), bounds_.h);
+    const int client_y = bounds_.y + bar_h;
+    const int client_w = std::max(1, bounds_.w);
+    const int client_h = std::max(1, bounds_.h - bar_h);
+
+    ::XMoveResizeWindow(
+        dpy_,
+        client_win_,
+        bounds_.x,
+        client_y,
+        static_cast<unsigned int>(client_w),
+        static_cast<unsigned int>(client_h)
+    );
+    ::XFlush(dpy_);
+}
+
+void X11ExternalWindow::send_wm_delete_or_kill() const noexcept {
+    if (dpy_ == nullptr || client_win_ == 0) {
+        return;
+    }
+
+    const ::Atom wm_protocols = ::XInternAtom(dpy_, "WM_PROTOCOLS", True);
+    const ::Atom wm_delete = ::XInternAtom(dpy_, "WM_DELETE_WINDOW", True);
+
+    ::Atom* protocols = nullptr;
+    int count = 0;
+    bool supports_delete = false;
+
+    if (wm_protocols != None && wm_delete != None &&
+        ::XGetWMProtocols(dpy_, client_win_, &protocols, &count) != 0 && protocols != nullptr) {
+        for (int i = 0; i < count; ++i) {
+            if (protocols[i] == wm_delete) {
+                supports_delete = true;
+                break;
+            }
+        }
+        ::XFree(protocols);
+    }
+
+    if (supports_delete) {
+        ::XEvent ev{};
+        ev.xclient.type = ClientMessage;
+        ev.xclient.window = client_win_;
+        ev.xclient.message_type = wm_protocols;
+        ev.xclient.format = 32;
+        ev.xclient.data.l[0] = static_cast<long>(wm_delete);
+        ev.xclient.data.l[1] = CurrentTime;
+        ::XSendEvent(dpy_, client_win_, False, NoEventMask, &ev);
+    } else {
+        ::XKillClient(dpy_, client_win_);
+    }
+    ::XFlush(dpy_);
+}
+
+void X11ExternalWindow::set_bounds(const nao::model::Rect& bounds) noexcept {
+    Window::set_bounds(bounds);
+    sync_client_geometry();
+}
+
+void X11ExternalWindow::set_visible(bool visible) noexcept {
+    Window::set_visible(visible);
+    if (dpy_ != nullptr && client_win_ != 0) {
+        if (visible) {
+            ::XMapWindow(dpy_, client_win_);
+            sync_client_geometry();
+        } else {
+            ::XUnmapWindow(dpy_, client_win_);
+            ::XFlush(dpy_);
+        }
+    }
+}
+
+void X11ExternalWindow::minimize() noexcept {
+    Window::minimize();
+    if (dpy_ != nullptr && client_win_ != 0) {
+        ::XUnmapWindow(dpy_, client_win_);
+        ::XFlush(dpy_);
+    }
+}
+
+void X11ExternalWindow::close() noexcept {
+    send_wm_delete_or_kill();
+    Window::close();
+}
+
+void X11ExternalWindow::draw(int screen_w, int screen_h) const {
+    if (!state_.visible || !rect_shader_.valid()) {
+        return;
+    }
+
+    draw_window_control_bar(
+        screen_w,
+        screen_h,
+        state_.bounds,
+        rect_shader_,
+        fullscreen(),
+        hovered_control_action_,
+        font_atlas_.get(),
+        control_bar_style_
+    );
+}
+
+} // namespace nao::shell

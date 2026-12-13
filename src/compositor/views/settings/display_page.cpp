@@ -12,6 +12,36 @@ namespace nao::shell {
             int selected_index = 0;
         };
 
+        RenderTargetBackend active_startup_target() noexcept {
+            const char* force_drm = std::getenv("NAO_FORCE_DRM");
+            if (force_drm != nullptr && force_drm[0] != '\0' && force_drm[0] != '0') {
+                return RenderTargetBackend::DrmKms;
+            }
+            const char* env_display = std::getenv("DISPLAY");
+            if (env_display != nullptr && env_display[0] != '\0') {
+                return RenderTargetBackend::X11;
+            }
+            return RenderTargetBackend::DrmKms;
+        }
+
+        std::string render_target_status_text(const DisplaySettingsState& state) {
+            const RenderTargetBackend active = active_startup_target();
+            const char* selected_name =
+                (state.render_target == RenderTargetBackend::DrmKms) ? "DRM/KMS" : "X11";
+
+            if (state.render_target == active) {
+                return std::string("Active (") + selected_name + ")";
+            }
+            return std::string("Pending restart -> ") + selected_name;
+        }
+
+        OptionList collect_render_target_options(const DisplaySettingsState& state) {
+            OptionList out;
+            out.items = {"X11", "DRM/KMS"};
+            out.selected_index = (state.render_target == RenderTargetBackend::DrmKms) ? 1 : 0;
+            return out;
+        }
+
         OptionList collect_resolution_options(const DisplaySettingsState& state) {
             OptionList out;
             for (const auto& m : state.available_modes) {
@@ -86,6 +116,31 @@ namespace nao::shell {
 
     void DisplayPageBuilder::build(PageBuildContext& ctx, int& io_raw_y) const {
         DisplaySettingsState* disp = &ctx.display_state;
+
+        const OptionList target_opts = collect_render_target_options(*disp);
+        append_setting_dropdown(
+            ctx,
+            io_raw_y,
+            "display.render_target",
+            "Render Target",
+            target_opts.items,
+            target_opts.selected_index,
+            [disp](int index, const std::string& val) {
+                if (index == 1 || val == "DRM/KMS") {
+                    disp->render_target = RenderTargetBackend::DrmKms;
+                } else {
+                    disp->render_target = RenderTargetBackend::X11;
+                }
+            }
+        );
+
+        append_setting_row(
+            ctx,
+            io_raw_y,
+            "display.render_target_status",
+            "Backend Status",
+            render_target_status_text(*disp)
+        );
 
         append_setting_row(ctx, io_raw_y, "display.mode", "Output Mode", "Native CRTC");
         append_setting_row(ctx, io_raw_y, "display.vsync", "Vsync / Present", "DRM Page Flip");

@@ -22,11 +22,17 @@ namespace nao::shell {
         Input,
     };
 
+    enum class RenderTargetBackend {
+        X11,
+        DrmKms,
+    };
+
     struct DisplaySettingsState {
         uint32_t width = 1920;
         uint32_t height = 1080;
         uint32_t refresh_hz = 60;
         std::vector<nao::interface::DisplayMode> available_modes;
+        RenderTargetBackend render_target = RenderTargetBackend::X11;
     };
 
     using DisplayModeInfo = nao::interface::DisplayMode;

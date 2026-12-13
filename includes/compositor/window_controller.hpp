@@ -1,6 +1,7 @@
 #pragma once
 
 #include "compositor/window.hpp"
+#include "compositor/window_priority.hpp"
 #include "model/shell_layout.hpp"
 
 #include <memory>
@@ -41,6 +42,7 @@ namespace nao::shell {
         void draw(int screen_w, int screen_h) const;
 
         const std::vector<std::unique_ptr<Window>>& windows() const noexcept { return windows_; }
+        void set_bar_reserves(int top_reserve, int bottom_reserve) noexcept;
 
     private:
         struct DragState {
@@ -60,5 +62,6 @@ namespace nao::shell {
         std::vector<std::unique_ptr<Window>> windows_;
         Window* active_capture_window_ = nullptr;
         DragState drag_state_{};
+        WindowPriorityManager priority_manager_{};
     };
 } // namespace nao::shell

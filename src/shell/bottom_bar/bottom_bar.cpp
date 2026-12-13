@@ -158,6 +158,52 @@ namespace nao::shell {
         hovered_slot_id_ = std::move(slot_id);
     }
 
+    BottomBarClickAction BottomBar::handle_slot_click(
+        const std::vector<nao::model::AppSlot>& app_slots,
+        double px,
+        double py
+    ) {
+        BottomBarClickAction result{};
+        if (!config_.enabled) {
+            return result;
+        }
+
+        const nao::model::AppSlot* clicked = nullptr;
+        for (const auto& slot : app_slots) {
+            if (slot.rect.w > 0 && slot.rect.h > 0 && slot.rect.contains(px, py)) {
+                clicked = &slot;
+                break;
+            }
+        }
+        if (clicked == nullptr) {
+            return result;
+        }
+
+        if (restore_resolver_) {
+            const std::string existing_id = restore_resolver_(*clicked);
+            if (!existing_id.empty()) {
+                bool restored = true;
+                if (restore_executor_) {
+                    restored = restore_executor_(existing_id);
+                }
+                if (restored) {
+                    set_hovered_slot({});
+                    result.restored_existing = true;
+                    result.restored_window_id = existing_id;
+                    return result;
+                }
+            }
+        }
+
+        if (!clicked->exec.empty()) {
+            result.launch_command = clicked->exec;
+            if (launch_executor_) {
+                launch_executor_(clicked->exec);
+            }
+        }
+        return result;
+    }
+
     void BottomBar::load_icons(const std::vector<nao::model::AppConfigItem>& apps) {
         icon_textures_.assign(apps.size(), 0);
 
