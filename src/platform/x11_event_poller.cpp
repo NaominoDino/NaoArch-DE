@@ -1,11 +1,14 @@
 #include "platform/x11_event_poller.hpp"
 #include "platform/x11_external_window.hpp"
 
+#include <X11/XKBlib.h>
 #include <X11/Xlib.h>
 #include <X11/Xutil.h>
 #include <X11/keysym.h>
 
 #include <algorithm>
+#include <array>
+#include <cstdint>
 #include <iostream>
 #include <memory>
 #include <string>
@@ -57,6 +60,37 @@ namespace nao::platform {
             }
             return "Application";
         }
+
+        void grab_alt_shortcuts(::Display* dpy, ::Window win) noexcept {
+            if (dpy == nullptr || win == 0) {
+                return;
+            }
+            const std::array<KeySym, 2> keysyms{XK_F4, XK_Return};
+            const std::array<unsigned int, 4> extra_masks{
+                0u,
+                LockMask,
+                Mod2Mask,
+                LockMask | Mod2Mask
+            };
+            for (KeySym sym : keysyms) {
+                const KeyCode kc = ::XKeysymToKeycode(dpy, sym);
+                if (kc == 0) {
+                    continue;
+                }
+                for (unsigned int extra : extra_masks) {
+                    ::XGrabKey(
+                        dpy,
+                        static_cast<int>(kc),
+                        Mod1Mask | extra,
+                        win,
+                        True,
+                        GrabModeAsync,
+                        GrabModeAsync
+                    );
+                }
+            }
+            ::XFlush(dpy);
+        }
     } // namespace
 
     X11EventPoller::X11EventPoller(
@@ -68,11 +102,16 @@ namespace nao::platform {
         : display_(display),
           screen_w_(screen_w),
           screen_h_(screen_h),
-          font_atlas_(std::move(font_atlas)) {}
+          font_atlas_(std::move(font_atlas)) {
+        grab_alt_shortcuts(display_.x_display(), display_.x_window());
+    }
 
     X11EventPoller::~X11EventPoller() noexcept {
         ::Display* dpy = display_.x_display();
         if (dpy != nullptr && !display_.io_error_occurred()) {
+            if (display_.x_window() != 0) {
+                ::XUngrabKey(dpy, AnyKey, AnyModifier, display_.x_window());
+            }
             ::XFlush(dpy);
         }
     }
@@ -281,6 +320,15 @@ namespace nao::platform {
                 case KeyPress: {
                     KeySym ks = NoSymbol;
                     ::XLookupString(&ev.xkey, nullptr, 0, &ks, nullptr);
+                    if (ks == NoSymbol) {
+                        ks = ::XkbKeycodeToKeysym(dpy, ev.xkey.keycode, 0, 0);
+                    }
+                    const bool alt_pressed = (ev.xkey.state & Mod1Mask) != 0;
+                    if (callbacks.on_key_press &&
+                        callbacks.on_key_press(static_cast<uint32_t>(ks), alt_pressed)) {
+                        needs_redraw.store(true, std::memory_order_relaxed);
+                        break;
+                    }
                     if (ks == XK_Escape) {
                         if (callbacks.on_escape) {
                             callbacks.on_escape();

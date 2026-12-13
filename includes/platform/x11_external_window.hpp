@@ -33,6 +33,7 @@ public:
     void set_bounds(const nao::model::Rect& bounds) noexcept override;
     void set_visible(bool visible) noexcept override;
     void minimize() noexcept override;
+    void toggle_fullscreen(const nao::model::Rect& screen_bounds) noexcept;
     void close() noexcept override;
     void draw(int screen_w, int screen_h) const override;
 
@@ -44,6 +45,8 @@ private:
     ::Window client_win_ = 0;
     std::shared_ptr<nao::render::FontAtlas> font_atlas_;
     SettingsWindowShader rect_shader_;
+    nao::model::Rect saved_bounds_{};
+    bool has_saved_bounds_ = false;
 };
 
 } // namespace nao::shell

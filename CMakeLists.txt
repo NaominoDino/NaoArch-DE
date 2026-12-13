@@ -64,6 +64,7 @@ add_executable(naoarch-de
     src/render/geometry/cursor_mesh.cpp
     # Shell
     src/shell/layout.cpp
+    src/shell/shortcuts_config.cpp
     src/shell/top_bar.cpp
     # //bottom_bar
     src/shell/bottom_bar/bottom_bar_config_loader.cpp

@@ -14,9 +14,11 @@
 #include "shell/bottom_bar/bottom_bar.hpp"
 #include "shell/bottom_bar/bottom_bar_config_loader.hpp"
 #include "shell/layout.hpp"
+#include "shell/shortcuts_config.hpp"
 #include "shell/top_bar.hpp"
 
 #include <GLES2/gl2.h>
+#include <X11/keysym.h>
 #include <linux/input-event-codes.h>
 
 #include <algorithm>
@@ -196,6 +198,17 @@ std::vector<nao::shell::DisplayModeInfo> collect_display_modes(
     return out;
 }
 
+uint32_t evdev_keycode_to_keysym(uint32_t keycode) noexcept {
+    switch (keycode) {
+        case KEY_ENTER:
+            return XK_Return;
+        case KEY_F4:
+            return XK_F4;
+        default:
+            return NoSymbol;
+    }
+}
+
 } // namespace
 
 int main(int argc, char** argv) {
@@ -232,6 +245,7 @@ int main(int argc, char** argv) {
 
         nao::shell::TopBarConfig top_bar_cfg{};
         auto bar_cfg = nao::shell::load_bottom_bar_config("config/bottom_bar.toml");
+        auto shortcuts_cfg = nao::shell::load_shortcuts_config("config/shortcuts.toml");
 
         int screen_w = static_cast<int>(display.width());
         int screen_h = static_cast<int>(display.height());
@@ -295,6 +309,8 @@ int main(int argc, char** argv) {
         std::unique_ptr<nao::platform::X11EventPoller> x11_poller;
 
         std::atomic<bool> needs_redraw{true};
+        bool left_alt_down = false;
+        bool right_alt_down = false;
 
         nao::model::Rect settings_bounds = compute_settings_bounds(screen_w, screen_h, metrics);
 
@@ -554,10 +570,39 @@ int main(int argc, char** argv) {
                 handle_slot_click(slot, drm_input->pointer().x(), drm_input->pointer().y());
             });
 
-            drm_input->set_on_key_event([](const nao::platform::KeyEvent& ev) {
-                if (ev.state == nao::platform::KeyEvent::State::Pressed && ev.keycode == KEY_ESC) {
-                    std::cout << "Escape pressed, stopping NaoArch-DE\n" << std::flush;
-                    g_running.store(false, std::memory_order_relaxed);
+            drm_input->set_on_key_event([&](const nao::platform::KeyEvent& ev) {
+                const bool pressed = (ev.state == nao::platform::KeyEvent::State::Pressed);
+                const bool released = (ev.state == nao::platform::KeyEvent::State::Released);
+                if (ev.keycode == KEY_LEFTALT) {
+                    if (pressed) {
+                        left_alt_down = true;
+                    } else if (released) {
+                        left_alt_down = false;
+                    }
+                } else if (ev.keycode == KEY_RIGHTALT) {
+                    if (pressed) {
+                        right_alt_down = true;
+                    } else if (released) {
+                        right_alt_down = false;
+                    }
+                }
+
+                if (pressed) {
+                    const uint32_t ks = evdev_keycode_to_keysym(ev.keycode);
+                    if (ks != NoSymbol &&
+                        nao::shell::handle_shortcut_key(
+                            window_controller,
+                            shortcuts_cfg,
+                            ks,
+                            left_alt_down || right_alt_down
+                        )) {
+                        needs_redraw.store(true, std::memory_order_relaxed);
+                        return;
+                    }
+                    if (ev.keycode == KEY_ESC) {
+                        std::cout << "Escape pressed, stopping NaoArch-DE\n" << std::flush;
+                        g_running.store(false, std::memory_order_relaxed);
+                    }
                 }
             });
         }
@@ -592,6 +637,9 @@ int main(int argc, char** argv) {
             [&]() {
                 std::cout << "Escape pressed, stopping NaoArch-DE\n" << std::flush;
                 g_running.store(false, std::memory_order_relaxed);
+            },
+            [&](uint32_t keysym, bool alt_pressed) -> bool {
+                return nao::shell::handle_shortcut_key(window_controller, shortcuts_cfg, keysym, alt_pressed);
             }
         };
 

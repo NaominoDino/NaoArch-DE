@@ -6,7 +6,11 @@
 
 namespace nao::shell {
     WindowController::WindowController(nao::model::Rect screen_bounds) noexcept
-        : screen_bounds_(screen_bounds) {}
+        : screen_bounds_(screen_bounds) {
+        DesktopWorkArea area = priority_manager_.work_area();
+        area.screen_bounds = screen_bounds_;
+        priority_manager_.set_work_area(area);
+    }
 
     int WindowController::find_index(std::string_view id) const noexcept {
         for (size_t i = 0; i < windows_.size(); ++i) {
@@ -38,16 +42,20 @@ namespace nao::shell {
             return out;
         }
 
+        const nao::model::Rect work = priority_manager_.work_area().screen_bounds.w > 0
+            ? priority_manager_.work_area().usable_rect()
+            : screen_bounds_;
+
         const int bar_h = std::max(1, win.title_bar_height());
         const int min_visible_w = std::min(80, out.w);
 
-        const int min_x = screen_bounds_.x - out.w + min_visible_w;
-        const int max_x = screen_bounds_.x + screen_bounds_.w - min_visible_w;
-        const int min_y = screen_bounds_.y;
-        const int max_y = screen_bounds_.y + screen_bounds_.h - bar_h;
+        const int min_x = work.x - out.w + min_visible_w;
+        const int max_x = work.x + work.w - min_visible_w;
+        const int min_y = work.y;
+        const int max_y = std::max(min_y, work.y + work.h - bar_h);
 
         out.x = std::clamp(out.x, min_x, std::max(min_x, max_x));
-        out.y = std::clamp(out.y, min_y, std::max(min_y, max_y));
+        out.y = std::clamp(out.y, min_y, max_y);
         return out;
     }
 
@@ -181,6 +189,7 @@ namespace nao::shell {
         win->toggle_fullscreen(screen_bounds_);
         if (win->fullscreen()) {
             clear_transient_for(win);
+            win->set_bounds(priority_manager_.constrain_window_bounds(screen_bounds_, *win));
         }
         if (win->bounds().x != before.x || win->bounds().y != before.y ||
             win->bounds().w != before.w || win->bounds().h != before.h) {
@@ -321,7 +330,7 @@ namespace nao::shell {
                     win->bounds().x != before.x || win->bounds().y != before.y ||
                     win->bounds().w != before.w || win->bounds().h != before.h) {
                     if (win->fullscreen() && screen_bounds_.w > 0 && screen_bounds_.h > 0) {
-                        win->set_bounds(screen_bounds_);
+                        win->set_bounds(priority_manager_.constrain_window_bounds(screen_bounds_, *win));
                     }
                     if (auto* settings = dynamic_cast<SettingsWindow*>(win)) {
                         settings->rebuild_layout();

@@ -103,3 +103,26 @@ All notable changes to **NaoArch-DE** are documented in this file.
 ### Changed
 - **`Window` Base Class (`compositor/window.hpp`, `compositor/window.cpp`)**: Stored `WindowState state_`, exposed `control_bar_style()`, and delegated `minimize()`, `toggle_fullscreen(...)`, and `close()` to `window_actions`.
 - **`SettingsWindow` & Entry Point (`compositor/views/settings_window.cpp`, `src/main.cpp`)**: Updated `SettingsWindow::draw` to read `fullscreen()` from the base class and wired `main.cpp` to manage `SettingsWindow` and display mode resizing through `WindowController`.
+
+## [0.0.5] - 2026-12-11
+
+### Added
+- **Window Actions Module (`compositor/window_actions.hpp`, `compositor/window_actions.cpp`)**: Added `WindowState` (`bounds`, `restore_bounds`, `has_restore_bounds`, `visible`, `focused`, `minimized`, `fullscreen`) and standalone state helpers `apply_window_minimize`, `apply_window_toggle_fullscreen` (saving and restoring original window bounds), and `apply_window_exit`.
+- **Multi-Window Controller & Title-Bar Dragging (`compositor/window_controller.hpp`, `compositor/window_controller.cpp`)**: Added `WindowController` to coordinate multiple windows, z-order (`bring_to_front`), focus flags (`sync_focus_flags`), display `screen_bounds_` updates, popup checks, pointer routing, back-to-front rendering, and title-bar dragging (`DragState` and `clamp_dragged_bounds`) for non-fullscreen windows.
+
+### Changed
+- **`Window` Base Class (`compositor/window.hpp`, `compositor/window.cpp`)**: Stored `WindowState state_`, exposed `control_bar_style()`, and delegated `minimize()`, `toggle_fullscreen(...)`, and `close()` to `window_actions`.
+- **`SettingsWindow` & Entry Point (`compositor/views/settings_window.cpp`, `src/main.cpp`)**: Updated `SettingsWindow::draw` to read `fullscreen()` from the base class and wired `main.cpp` to manage `SettingsWindow` and display mode resizing through `WindowController`.
+
+## [0.0.6] - 2026-12-13
+
+### Added
+- **Keyboard Shortcuts Configuration & Handler (`config/shortcuts.toml`, `includes/shell/shortcuts_config.hpp`, `src/shell/shortcuts_config.cpp`)**: Added `config/shortcuts.toml` defining `toggle_fullscreen` and `close_window` bindings, `ShortcutsConfig`, `load_shortcuts_config(...)`, and `handle_shortcut_key(...)` to toggle fullscreen or close the active visible window.
+- **X11 Session & External Window Bridge (`platform/x11_session.*`, `platform/x11_display.*`, `platform/x11_external_window.*`, `platform/x11_event_poller.*`)**: Added X11 session/display setup and cleanup, external X11 window bridging (`MapNotify` / `DestroyNotify`), bounds saving/restoring, and client window geometry synchronization (`sync_client_geometry()`).
+
+### Changed
+- **Fullscreen Work-Area Bounds (`src/compositor/window_controller.cpp`)**: Updated `WindowController::toggle_fullscreen_window` and `handle_pointer_press` to constrain fullscreen bounds via `priority_manager_.constrain_window_bounds(...)` so fullscreen windows keep their control bar below `top_bar` instead of overlapping `y = 0`.
+- **Window Minimize, Maximize & Dock Restoration (`compositor/window_controller.*`, `shell/bottom_bar/*`, `src/main.cpp`)**: Added minimize and maximize/fullscreen window state handling and wired `bottom_bar` slot resolution and restoration so minimized or background windows can be restored and brought to focus from the dock.
+- **Window Top Control Bar (`compositor/window_control_bar.*`, `compositor/views/settings_window.cpp`, `platform/x11_external_window.cpp`)**: Finalized the window top control bar hit-testing, hover/fullscreen states, and rendering across internal windows and external X11 windows to prevent control-bar misalignment.
+- **X11 Event Poller & Shortcut Grabs (`includes/platform/x11_event_poller.hpp`, `src/platform/x11_event_poller.cpp`)**: Added `on_key_press` to `X11PollerCallbacks`, detected `Mod1Mask` (`Alt`), grabbed `Alt+F4` and `Alt+Return` with modifier lock masks, and replaced deprecated `XKeycodeToKeysym` with `XkbKeycodeToKeysym`.
+- **Session Entry Point (`src/main.cpp`)**: Loaded `config/shortcuts.toml` at startup, wired `on_key_press` into `x11_callbacks`, and added `Alt` state tracking with `KEY_ENTER` / `KEY_F4` mapping in the DRM `InputHandler` key callback.

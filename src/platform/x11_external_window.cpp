@@ -35,15 +35,15 @@ void X11ExternalWindow::sync_client_geometry() const noexcept {
         return;
     }
 
-    const int bar_h = std::min(title_bar_height(), bounds_.h);
-    const int client_y = bounds_.y + bar_h;
-    const int client_w = std::max(1, bounds_.w);
-    const int client_h = std::max(1, bounds_.h - bar_h);
+    const int bar_h = std::min(title_bar_height(), state_.bounds.h);
+    const int client_y = state_.bounds.y + bar_h;
+    const int client_w = std::max(1, state_.bounds.w);
+    const int client_h = std::max(1, state_.bounds.h - bar_h);
 
     ::XMoveResizeWindow(
         dpy_,
         client_win_,
-        bounds_.x,
+        state_.bounds.x,
         client_y,
         static_cast<unsigned int>(client_w),
         static_cast<unsigned int>(client_h)
@@ -113,6 +113,22 @@ void X11ExternalWindow::minimize() noexcept {
         ::XUnmapWindow(dpy_, client_win_);
         ::XFlush(dpy_);
     }
+}
+
+void X11ExternalWindow::toggle_fullscreen(const nao::model::Rect& screen_bounds) noexcept {
+    if (!state_.fullscreen) {
+        if (state_.bounds.w > 0 && state_.bounds.h > 0) {
+            saved_bounds_ = state_.bounds;
+            has_saved_bounds_ = true;
+        }
+        Window::toggle_fullscreen(screen_bounds);
+    } else {
+        Window::toggle_fullscreen(screen_bounds);
+        if (has_saved_bounds_ && saved_bounds_.w > 0 && saved_bounds_.h > 0) {
+            state_.bounds = saved_bounds_;
+        }
+    }
+    sync_client_geometry();
 }
 
 void X11ExternalWindow::close() noexcept {
