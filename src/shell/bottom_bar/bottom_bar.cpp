@@ -370,4 +370,9 @@ namespace nao::shell {
         }
         icon_textures_.clear();
     }
+
+    void BottomBar::set_apps(const std::vector<nao::model::AppConfigItem>& apps) {
+        cleanup_textures();
+        load_icons(apps);
+    }
 } // namespace nao::shell

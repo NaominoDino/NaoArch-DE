@@ -1,10 +1,12 @@
 #include "compositor/views/settings_window.hpp"
-#include "compositor/views/settings/bottom_bar_page.hpp"
+#include "compositor/views/settings/bottom_bar/app_widgets.hpp"
+#include "compositor/views/settings/bottom_bar/apps_page.hpp"
+#include "compositor/views/settings/bottom_bar/bottom_bar_page.hpp"
 #include "compositor/views/settings/display_page.hpp"
 #include "compositor/views/settings/general_page.hpp"
 #include "compositor/views/settings/input_page.hpp"
-#include "compositor/views/settings_window_draw.hpp"
 #include "compositor/views/settings/top_bar_page.hpp"
+#include "compositor/views/settings_window_draw.hpp"
 
 #include <algorithm>
 #include <string>
@@ -48,7 +50,9 @@ namespace nao::shell {
         DisplaySettingsState display_state,
         DisplayChangedCallback on_display_changed,
         TopBarConfig top_bar_config,
-        TopBarChangedCallback on_top_bar_changed
+        TopBarChangedCallback on_top_bar_changed,
+        std::vector<AppEntryConfig> app_entries,
+        AppEntriesChangedCallback on_app_entries_changed
     )
         : Window("settings", "Settings", bounds),
           top_bar_cfg_(top_bar_config),
@@ -57,7 +61,9 @@ namespace nao::shell {
           on_bottom_bar_changed_(std::move(on_bottom_bar_changed)),
           font_atlas_(std::move(font_atlas)),
           display_state_(std::move(display_state)),
-          on_display_changed_(std::move(on_display_changed)) {
+          on_display_changed_(std::move(on_display_changed)),
+          app_entries_(std::move(app_entries)),
+          on_app_entries_changed_(std::move(on_app_entries_changed)) {
         register_default_pages();
         rebuild_layout();
     }
@@ -71,6 +77,7 @@ namespace nao::shell {
         page_builders_.push_back(std::make_unique<BottomBarPageBuilder>());
         page_builders_.push_back(std::make_unique<DisplayPageBuilder>());
         page_builders_.push_back(std::make_unique<InputPageBuilder>());
+        page_builders_.push_back(std::make_unique<AppsPageBuilder>());
     }
 
     const ISettingsPageBuilder* SettingsWindow::find_page_builder(SettingsPage page) const noexcept {
@@ -105,7 +112,35 @@ namespace nao::shell {
         schedule_or_rebuild();
     }
 
+    void SettingsWindow::set_app_entries(std::vector<AppEntryConfig> entries) {
+        app_entries_ = std::move(entries);
+        schedule_or_rebuild();
+    }
+
+    void SettingsWindow::set_bottom_bar_submenu_open(bool open) noexcept {
+        if (bottom_bar_submenu_open_ == open) {
+            return;
+        }
+        bottom_bar_submenu_open_ = open;
+        schedule_or_rebuild();
+    }
+
+    void SettingsWindow::open_apps_page() noexcept {
+        bottom_bar_submenu_open_ = true;
+        if (active_page_ != SettingsPage::Apps) {
+            active_page_ = SettingsPage::Apps;
+            scroll_y_ = 0;
+            scrollbar_drag_ = {};
+            row_hover_.clear();
+            capturing_widget_ = nullptr;
+        }
+        rebuild_layout();
+    }
+
     void SettingsWindow::set_active_page(SettingsPage page) noexcept {
+        if (page == SettingsPage::Apps) {
+            bottom_bar_submenu_open_ = true;
+        }
         if (active_page_ == page) {
             return;
         }
@@ -162,6 +197,17 @@ namespace nao::shell {
         });
     }
 
+    void SettingsWindow::clear_other_input_focus(const ISettingsWidget* keep_focused) noexcept {
+        for_each_ptr(widgets_, [&](ISettingsWidget& widget) {
+            if (&widget == keep_focused) {
+                return;
+            }
+            if (auto* input = dynamic_cast<InputBoxSettingsWidget*>(&widget)) {
+                input->set_focused(false);
+            }
+        });
+    }
+
     PageBuildContext SettingsWindow::make_page_context(
         const nao::model::Rect& pane,
         int row_h,
@@ -193,6 +239,12 @@ namespace nao::shell {
                     on_display_changed_(display_state_);
                 }
             },
+            app_entries_,
+            [this]() {
+                if (on_app_entries_changed_) {
+                    on_app_entries_changed_(app_entries_);
+                }
+            },
             [this]() { schedule_or_rebuild(); }
         };
     }
@@ -207,22 +259,47 @@ namespace nao::shell {
             }
         }
 
+        std::string focused_input_key;
+        for (const auto& widget : widgets_) {
+            if (const auto* input = dynamic_cast<const InputBoxSettingsWidget*>(widget.get())) {
+                if (input->focused()) {
+                    focused_input_key = input->key();
+                    break;
+                }
+            }
+        }
+
         const int top_bar_h = title_bar_height();
 
-        nav_items_ = {
-            {SettingsPage::General, "General", {}},
-            {SettingsPage::TopBar, "Top Bar", {}},
-            {SettingsPage::BottomBar, "Bottom Bar", {}},
-            {SettingsPage::Display, "Display", {}},
-            {SettingsPage::Input, "Input", {}},
-        };
+        const bool show_apps_submenu =
+            bottom_bar_submenu_open_ ||
+            active_page_ == SettingsPage::BottomBar ||
+            active_page_ == SettingsPage::Apps;
+
+        nav_items_.clear();
+        nav_items_.push_back({SettingsPage::General, "General", {}});
+        nav_items_.push_back({SettingsPage::TopBar, "Top Bar", {}});
+        nav_items_.push_back({
+            SettingsPage::BottomBar,
+            show_apps_submenu ? "Bottom Bar v" : "Bottom Bar >",
+            {}
+        });
+        if (show_apps_submenu) {
+            nav_items_.push_back({SettingsPage::Apps, "  Apps", {}});
+        }
+        nav_items_.push_back({SettingsPage::Display, "Display", {}});
+        nav_items_.push_back({SettingsPage::Input, "Input", {}});
 
         const int left_x = bounds_.x + 12;
         int cur_y = bounds_.y + top_bar_h + 12;
         const int item_w = std::max(80, nav_width_ - 24);
         for (auto& nav : nav_items_) {
-            nav.rect = nao::model::Rect{left_x, cur_y, item_w, nav_item_height_};
-            cur_y += nav_item_height_ + 8;
+            const bool is_sub = (nav.page == SettingsPage::Apps);
+            const int x = is_sub ? (left_x + 14) : left_x;
+            const int w = is_sub ? std::max(64, item_w - 14) : item_w;
+            const int h = is_sub ? std::max(32, nav_item_height_ - 8) : nav_item_height_;
+            nav.rect = nao::model::Rect{x, cur_y, w, h};
+            cur_y += h + (is_sub ? 6 : 8);
         }
 
         rows_.clear();
@@ -284,6 +361,16 @@ namespace nao::shell {
                 auto wb = widget.bounds();
                 wb.y -= scroll_y_;
                 widget.set_bounds(wb);
+            });
+        }
+
+        if (!focused_input_key.empty()) {
+            for_each_ptr(widgets_, [&](ISettingsWidget& widget) {
+                if (auto* input = dynamic_cast<InputBoxSettingsWidget*>(&widget)) {
+                    if (input->key() == focused_input_key) {
+                        input->set_focused(true);
+                    }
+                }
             });
         }
 
@@ -392,6 +479,7 @@ namespace nao::shell {
 
         if (!in_win && !in_popup) {
             for_each_ptr(widgets_, [](ISettingsWidget& w) { w.close(); });
+            clear_other_input_focus(nullptr);
             capturing_widget_ = nullptr;
             scrollbar_drag_ = {};
             return false;
@@ -400,6 +488,7 @@ namespace nao::shell {
         const nao::model::Rect old_bounds = bounds_;
         if (in_win && handle_control_bar_press(px, py)) {
             close_other_dropdowns(nullptr);
+            clear_other_input_focus(nullptr);
             capturing_widget_ = nullptr;
             scrollbar_drag_ = {};
             if (bounds_.x != old_bounds.x || bounds_.y != old_bounds.y ||
@@ -421,6 +510,7 @@ namespace nao::shell {
                 return false;
             }
             close_other_dropdowns(dynamic_cast<IDropdownOption*>(&widget));
+            clear_other_input_focus(&widget);
             capturing_widget_ = widget.is_capturing_pointer() ? &widget : nullptr;
             return true;
         };
@@ -435,6 +525,7 @@ namespace nao::shell {
 
         if (max_scroll_y_ > 0 && scrollbar_track_rect_.contains(px, py)) {
             close_other_dropdowns(nullptr);
+            clear_other_input_focus(nullptr);
             capturing_widget_ = nullptr;
             int next_scroll = scroll_y_;
             scrollbar_drag_ = begin_scrollbar_drag(
@@ -454,7 +545,20 @@ namespace nao::shell {
 
         for (const auto& nav : nav_items_) {
             if (nav.rect.contains(px, py)) {
-                set_active_page(nav.page);
+                clear_other_input_focus(nullptr);
+                if (nav.page == SettingsPage::BottomBar) {
+                    if (active_page_ == SettingsPage::BottomBar) {
+                        bottom_bar_submenu_open_ = !bottom_bar_submenu_open_;
+                        rebuild_layout();
+                    } else {
+                        bottom_bar_submenu_open_ = true;
+                        set_active_page(SettingsPage::BottomBar);
+                    }
+                } else if (nav.page == SettingsPage::Apps) {
+                    open_apps_page();
+                } else {
+                    set_active_page(nav.page);
+                }
                 return true;
             }
         }
@@ -467,11 +571,13 @@ namespace nao::shell {
 
         for (const auto& row : rows_) {
             if (rect_overlaps_vertical_pane(row.rect, content_pane_rect_) && row.rect.contains(px, py)) {
+                clear_other_input_focus(nullptr);
                 activate_setting_row(row.key);
                 return true;
             }
         }
 
+        clear_other_input_focus(nullptr);
         return true;
     }
 
@@ -493,6 +599,66 @@ namespace nao::shell {
         scrollbar_drag_ = {};
         for_each_ptr(widgets_, [](ISettingsWidget& w) { w.handle_pointer_release(); });
         capturing_widget_ = nullptr;
+    }
+
+    bool SettingsWindow::handle_char(uint32_t codepoint) {
+        RebuildGuard guard(handling_pointer_, pending_rebuild_, *this);
+        for (auto& widget : widgets_) {
+            if (auto* input = dynamic_cast<InputBoxSettingsWidget*>(widget.get())) {
+                if (input->focused() && input->handle_char(codepoint)) {
+                    return true;
+                }
+            }
+        }
+        return false;
+    }
+
+    bool SettingsWindow::handle_backspace() {
+        RebuildGuard guard(handling_pointer_, pending_rebuild_, *this);
+        for (auto& widget : widgets_) {
+            if (auto* input = dynamic_cast<InputBoxSettingsWidget*>(widget.get())) {
+                if (input->focused() && input->handle_backspace()) {
+                    return true;
+                }
+            }
+        }
+        return false;
+    }
+
+    bool SettingsWindow::handle_delete() {
+        RebuildGuard guard(handling_pointer_, pending_rebuild_, *this);
+        for (auto& widget : widgets_) {
+            if (auto* input = dynamic_cast<InputBoxSettingsWidget*>(widget.get())) {
+                if (input->focused() && input->handle_delete()) {
+                    return true;
+                }
+            }
+        }
+        return false;
+    }
+
+    bool SettingsWindow::handle_move_cursor(int delta) {
+        RebuildGuard guard(handling_pointer_, pending_rebuild_, *this);
+        for (auto& widget : widgets_) {
+            if (auto* input = dynamic_cast<InputBoxSettingsWidget*>(widget.get())) {
+                if (input->focused() && input->handle_move_cursor(delta)) {
+                    return true;
+                }
+            }
+        }
+        return false;
+    }
+
+    bool SettingsWindow::handle_submit() {
+        RebuildGuard guard(handling_pointer_, pending_rebuild_, *this);
+        for (auto& widget : widgets_) {
+            if (auto* input = dynamic_cast<InputBoxSettingsWidget*>(widget.get())) {
+                if (input->focused() && input->handle_submit()) {
+                    return true;
+                }
+            }
+        }
+        return false;
     }
 
     void SettingsWindow::draw(int screen_w, int screen_h) const {

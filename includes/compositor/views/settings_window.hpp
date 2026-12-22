@@ -12,9 +12,11 @@
 #include "shell/bottom_bar/bottom_bar_config_loader.hpp"
 #include "shell/top_bar.hpp"
 
+#include <cstdint>
 #include <functional>
 #include <memory>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace nao::shell {
@@ -25,6 +27,7 @@ namespace nao::shell {
         using TopBarChangedCallback = std::function<void(const TopBarConfig&)>;
         using BottomBarChangedCallback = std::function<void(const BottomBarConfig&)>;
         using DisplayChangedCallback = std::function<void(const DisplaySettingsState&)>;
+        using AppEntriesChangedCallback = std::function<void(const std::vector<AppEntryConfig>&)>;
 
         SettingsWindow(
             nao::model::Rect bounds,
@@ -34,7 +37,9 @@ namespace nao::shell {
             DisplaySettingsState display_state = {},
             DisplayChangedCallback on_display_changed = {},
             TopBarConfig top_bar_config = {},
-            TopBarChangedCallback on_top_bar_changed = {}
+            TopBarChangedCallback on_top_bar_changed = {},
+            std::vector<AppEntryConfig> app_entries = {},
+            AppEntriesChangedCallback on_app_entries_changed = {}
         );
         ~SettingsWindow() override;
 
@@ -62,6 +67,16 @@ namespace nao::shell {
             on_display_changed_ = std::move(cb);
         }
 
+        void set_app_entries(std::vector<AppEntryConfig> entries);
+        const std::vector<AppEntryConfig>& app_entries() const noexcept { return app_entries_; }
+        void set_on_app_entries_changed(AppEntriesChangedCallback cb) {
+            on_app_entries_changed_ = std::move(cb);
+        }
+
+        void set_bottom_bar_submenu_open(bool open) noexcept;
+        bool bottom_bar_submenu_open() const noexcept { return bottom_bar_submenu_open_; }
+        void open_apps_page() noexcept;
+
         void set_active_page(SettingsPage page) noexcept;
         SettingsPage active_page() const noexcept { return active_page_; }
         void scroll_by(int dy) noexcept;
@@ -76,12 +91,20 @@ namespace nao::shell {
         bool handle_pointer_press(double px, double py) override;
         bool handle_pointer_wheel(double delta_y) noexcept override;
         void handle_pointer_release() noexcept;
+
+        bool handle_char(uint32_t codepoint);
+        bool handle_backspace();
+        bool handle_delete();
+        bool handle_move_cursor(int delta);
+        bool handle_submit();
+
         void draw(int screen_w, int screen_h) const override;
         void rebuild_layout();
 
     private:
         bool handling_pointer_ = false;
         bool pending_rebuild_ = false;
+        bool bottom_bar_submenu_open_ = false;
 
         void register_default_pages();
         const ISettingsPageBuilder* find_page_builder(SettingsPage page) const noexcept;
@@ -89,6 +112,7 @@ namespace nao::shell {
         PageBuildContext make_page_context(const nao::model::Rect& pane, int row_h, int row_gap);
         void activate_setting_row(const std::string& key);
         void close_other_dropdowns(const IDropdownOption* keep_open) noexcept;
+        void clear_other_input_focus(const ISettingsWidget* keep_focused) noexcept;
 
         TopBarConfig top_bar_cfg_;
         TopBarChangedCallback on_top_bar_changed_;
@@ -97,6 +121,8 @@ namespace nao::shell {
         std::shared_ptr<nao::render::FontAtlas> font_atlas_;
         DisplaySettingsState display_state_;
         DisplayChangedCallback on_display_changed_;
+        std::vector<AppEntryConfig> app_entries_;
+        AppEntriesChangedCallback on_app_entries_changed_;
 
         SettingsPage active_page_ = SettingsPage::BottomBar;
         int scroll_y_ = 0;

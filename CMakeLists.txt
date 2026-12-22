@@ -19,6 +19,10 @@ pkg_check_modules(NAO_DEPS REQUIRED IMPORTED_TARGET
 
 add_executable(naoarch-de
     src/main.cpp
+    # App
+    src/app/app_controller.cpp
+    src/app/process_lifecycle.cpp
+    src/app/shell_config.cpp
     # Compositor
     src/compositor/hover.cpp
     src/compositor/window_actions.cpp
@@ -31,7 +35,8 @@ add_executable(naoarch-de
     src/compositor/views/settings_window_shader.cpp
     src/compositor/views/settings_window.cpp
     # // // Settings
-    src/compositor/views/settings/bottom_bar_page.cpp
+    src/compositor/views/settings/bottom_bar/apps_page.cpp
+    src/compositor/views/settings/bottom_bar/bottom_bar_page.cpp
     src/compositor/views/settings/display_page.cpp
     src/compositor/views/settings/general_page.cpp
     src/compositor/views/settings/input_page.cpp
@@ -40,7 +45,9 @@ add_executable(naoarch-de
     # Config
     src/config/config_parse.cpp
     # // Widgets
+    src/compositor/widgets/checkbox.cpp
     src/compositor/widgets/dropdown.cpp
+    src/compositor/widgets/input_box.cpp
     src/compositor/widgets/settings.cpp
     src/compositor/widgets/slider.cpp
     # Platform

@@ -58,6 +58,8 @@ namespace nao::shell {
             launch_executor_ = std::move(executor);
         }
 
+        void set_apps(const std::vector<nao::model::AppConfigItem>& apps);
+
         BottomBarClickAction handle_slot_click(
             const std::vector<nao::model::AppSlot>& app_slots,
             double px,

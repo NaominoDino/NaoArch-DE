@@ -20,6 +20,7 @@ namespace nao::shell {
         BottomBar,
         Display,
         Input,
+        Apps,
     };
 
     enum class RenderTargetBackend {
@@ -36,6 +37,13 @@ namespace nao::shell {
     };
 
     using DisplayModeInfo = nao::interface::DisplayMode;
+
+    struct AppEntryConfig {
+        std::string id;
+        std::string label;
+        std::string exec;
+        bool execution = true;
+    };
 
     struct RowEntry;
 
@@ -57,6 +65,10 @@ namespace nao::shell {
 
         DisplaySettingsState& display_state;
         std::function<void()> notify_display_changed;
+
+        std::vector<AppEntryConfig>& app_entries;
+        std::function<void()> notify_apps_changed;
+
         std::function<void()> rebuild_layout;
     };
 

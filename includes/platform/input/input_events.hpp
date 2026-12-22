@@ -36,7 +36,8 @@ namespace nao::platform {
         };
 
         State state = State::Pressed;
-        uint32_t keycode = 0; // Linux evdev KEY_* code (e.g., KEY_ESC, KEY_ENTER)
+        uint32_t keycode = 0;   // Linux evdev KEY_* code (e.g., KEY_ESC, KEY_ENTER)
+        uint32_t codepoint = 0; // Printable ASCII codepoint when pressed (0 if non-text)
         bool ctrl = false;
         bool alt = false;
         bool shift = false;

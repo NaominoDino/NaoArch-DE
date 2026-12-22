@@ -104,7 +104,7 @@ All notable changes to **NaoArch-DE** are documented in this file.
 - **`Window` Base Class (`compositor/window.hpp`, `compositor/window.cpp`)**: Stored `WindowState state_`, exposed `control_bar_style()`, and delegated `minimize()`, `toggle_fullscreen(...)`, and `close()` to `window_actions`.
 - **`SettingsWindow` & Entry Point (`compositor/views/settings_window.cpp`, `src/main.cpp`)**: Updated `SettingsWindow::draw` to read `fullscreen()` from the base class and wired `main.cpp` to manage `SettingsWindow` and display mode resizing through `WindowController`.
 
-## [0.0.5] - 2026-12-11
+## [0.0.6] - 2026-12-11
 
 ### Added
 - **Window Actions Module (`compositor/window_actions.hpp`, `compositor/window_actions.cpp`)**: Added `WindowState` (`bounds`, `restore_bounds`, `has_restore_bounds`, `visible`, `focused`, `minimized`, `fullscreen`) and standalone state helpers `apply_window_minimize`, `apply_window_toggle_fullscreen` (saving and restoring original window bounds), and `apply_window_exit`.
@@ -114,7 +114,7 @@ All notable changes to **NaoArch-DE** are documented in this file.
 - **`Window` Base Class (`compositor/window.hpp`, `compositor/window.cpp`)**: Stored `WindowState state_`, exposed `control_bar_style()`, and delegated `minimize()`, `toggle_fullscreen(...)`, and `close()` to `window_actions`.
 - **`SettingsWindow` & Entry Point (`compositor/views/settings_window.cpp`, `src/main.cpp`)**: Updated `SettingsWindow::draw` to read `fullscreen()` from the base class and wired `main.cpp` to manage `SettingsWindow` and display mode resizing through `WindowController`.
 
-## [0.0.6] - 2026-12-13
+## [0.0.7] - 2026-12-13
 
 ### Added
 - **Keyboard Shortcuts Configuration & Handler (`config/shortcuts.toml`, `includes/shell/shortcuts_config.hpp`, `src/shell/shortcuts_config.cpp`)**: Added `config/shortcuts.toml` defining `toggle_fullscreen` and `close_window` bindings, `ShortcutsConfig`, `load_shortcuts_config(...)`, and `handle_shortcut_key(...)` to toggle fullscreen or close the active visible window.
@@ -126,3 +126,27 @@ All notable changes to **NaoArch-DE** are documented in this file.
 - **Window Top Control Bar (`compositor/window_control_bar.*`, `compositor/views/settings_window.cpp`, `platform/x11_external_window.cpp`)**: Finalized the window top control bar hit-testing, hover/fullscreen states, and rendering across internal windows and external X11 windows to prevent control-bar misalignment.
 - **X11 Event Poller & Shortcut Grabs (`includes/platform/x11_event_poller.hpp`, `src/platform/x11_event_poller.cpp`)**: Added `on_key_press` to `X11PollerCallbacks`, detected `Mod1Mask` (`Alt`), grabbed `Alt+F4` and `Alt+Return` with modifier lock masks, and replaced deprecated `XKeycodeToKeysym` with `XkbKeycodeToKeysym`.
 - **Session Entry Point (`src/main.cpp`)**: Loaded `config/shortcuts.toml` at startup, wired `on_key_press` into `x11_callbacks`, and added `Alt` state tracking with `KEY_ENTER` / `KEY_F4` mapping in the DRM `InputHandler` key callback.
+
+## [0.0.8] - 2026-12-22
+
+### Added
+- **`InputBoxSettingsWidget` & `CheckboxSettingsWidget`** (`includes/compositor/views/settings/bottom_bar/app_widgets.hpp`) for Settings integration, including `ActionButtonSettingsWidget` support for `+` (add) and `-` (remove) app actions.
+- **Keyboard character & navigation forwarding** for DRM/KMS input:
+  - Added `codepoint` to `nao::platform::KeyEvent` (`includes/platform/input/input_events.hpp`).
+  - Added `KeyboardInput::keycode_to_codepoint` (`includes/platform/input/keyboard_input.hpp`, `src/platform/input/keyboard_input.cpp`) with modifier tracking (`Ctrl`, `Alt`, `Shift`).
+  - Added `handle_delete()`, `handle_move_cursor(int)`, and `handle_submit()` forwarding on `InputBoxSettingsWidget` to match `SettingsWindow` handlers.
+- **Modular application architecture** split out of `main.cpp`:
+  - `process_lifecycle` (`includes/app/process_lifecycle.hpp`, `src/app/process_lifecycle.cpp`) for signals, child PID tracking/cleanup, and command launching.
+  - `shell_config` (`includes/app/shell_config.hpp`, `src/app/shell_config.cpp`) for env/display helpers, bounds calculation, work-area sync, and default app entries.
+  - `AppController` (`includes/app/app_controller.hpp`, `src/app/app_controller.cpp`) for runtime orchestration, DRM input wiring, and frame rendering.
+
+### Changed
+- **Apps settings & Bottom Bar sync**: Added `AppController::sync_apps_from_entries()` to reconcile app entries by `id`, preserve metadata, update execution flags, and rebuild the taskbar layout immediately.
+- **Layout & focus stability**: Kept `RebuildGuard` and `focused_input_key` restoration intact during layout rebuilds and screen metric updates.
+- **Entry point**: Reduced `src/main.cpp` to a thin wrapper delegating execution to `AppController` and re-exec handoff on exit.
+
+### Fixed
+- **Compilation & member fixes**:
+  - Updated battery state typing to `nao::platform::BatteryInfo` (`includes/platform/battery_info.hpp`).
+  - Fixed `screen_h_` member references in `AppController` and included the DRM display header (`platform/drm_display.hpp`).
+  - Wired DRM/KMS `KeyEvent` handling in `AppController::wire_drm_input()` to forward text, `Backspace`, `Delete`, arrow navigation, and `Enter` to `SettingsWindow` and trigger `needs_redraw_`.

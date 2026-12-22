@@ -1,4 +1,4 @@
-#include "compositor/views/settings/bottom_bar_page.hpp"
+#include "compositor/views/settings/bottom_bar/bottom_bar_page.hpp"
 #include "compositor/hover.hpp"
 
 namespace nao::shell {

@@ -2,6 +2,7 @@
 
 #include "platform/input/input_events.hpp"
 
+#include <cstdint>
 #include <libinput.h>
 
 namespace nao::platform {
@@ -16,6 +17,7 @@ namespace nao::platform {
 
     private:
         void update_modifier(uint32_t keycode, bool pressed) noexcept;
+        static uint32_t keycode_to_codepoint(uint32_t keycode, bool shift) noexcept;
 
         bool ctrl_ = false;
         bool alt_ = false;

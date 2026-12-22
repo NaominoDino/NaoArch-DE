@@ -1,0 +1,84 @@
+// includes/app/app_controller.hpp
+#pragma once
+
+#include "app/process_lifecycle.hpp"
+#include "compositor/views/settings_window.hpp"
+#include "compositor/window_controller.hpp"
+#include "interface/i_display.hpp"
+#include "model/shell_layout.hpp"
+#include "platform/input_handler.hpp"
+#include "platform/battery_info.hpp"
+#include "platform/power.hpp"
+#include "platform/x11_event_poller.hpp"
+#include "render/background_renderer.hpp"
+#include "render/cursor_renderer.hpp"
+#include "render/font_atlas.hpp"
+#include "shell/bottom_bar/bottom_bar.hpp"
+#include "shell/bottom_bar/bottom_bar_config_loader.hpp"
+#include "shell/layout.hpp"
+#include "shell/shortcuts_config.hpp"
+#include "shell/top_bar.hpp"
+
+#include <atomic>
+#include <memory>
+#include <string>
+#include <unordered_map>
+#include <vector>
+
+namespace nao::app {
+    class AppController final {
+    public:
+        explicit AppController(RuntimeFlags& flags);
+        int run();
+
+    private:
+        void sync_apps_from_entries(const std::vector<nao::shell::AppEntryConfig>& updated);
+        void rebuild_taskbar_layout();
+        void apply_screen_metrics(bool rebuild_settings);
+        void handle_slot_click(const nao::model::AppSlot& slot, double px, double py);
+        void wire_drm_input();
+        void render_frame();
+
+        RuntimeFlags& flags_;
+        bool use_x11_ = false;
+        nao::shell::RenderTargetBackend active_target_ = nao::shell::RenderTargetBackend::X11;
+
+        std::unique_ptr<nao::interface::IDisplay> display_;
+        nao::platform::SysfsPowerProvider power_{"BAT0"};
+        nao::shell::StandardBarLayoutEngine layout_engine_;
+
+        nao::shell::TopBarConfig top_bar_cfg_{};
+        nao::shell::BottomBarConfig bar_cfg_{};
+        nao::shell::ShortcutsConfig shortcuts_cfg_{};
+
+        int screen_w_ = 0;
+        int screen_h_ = 0;
+        nao::model::BarMetricsConfig metrics_{};
+
+        std::vector<nao::model::AppConfigItem> apps_;
+        std::unordered_map<std::string, bool> app_exec_enabled_;
+        std::vector<nao::shell::AppEntryConfig> app_entries_;
+
+        nao::model::ShellLayout layout_{};
+        std::string clock_;
+        nao::platform::BatteryInfo bat_{};
+
+        std::unique_ptr<nao::render::BackgroundRenderer> background_;
+        std::shared_ptr<nao::render::FontAtlas> font_atlas_;
+
+        std::unique_ptr<nao::shell::TopBar> top_bar_;
+        std::unique_ptr<nao::shell::BottomBar> bottom_bar_;
+        std::unique_ptr<nao::render::CursorRenderer> cursor_;
+        nao::shell::WindowController window_controller_{{0, 0, 1, 1}};
+        nao::model::Rect settings_bounds_{};
+
+        std::unique_ptr<nao::platform::InputHandler> drm_input_;
+        std::unique_ptr<nao::platform::X11EventPoller> x11_poller_;
+
+        double pointer_x_ = 0.0;
+        double pointer_y_ = 0.0;
+        bool left_alt_down_ = false;
+        bool right_alt_down_ = false;
+        std::atomic<bool> needs_redraw_{true};
+    };
+} // namespace nao::app
