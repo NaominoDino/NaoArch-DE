@@ -46,6 +46,25 @@ namespace nao::app {
                     return NoSymbol;
             }
         }
+
+        nao::render::CursorStyle cursor_style_for_resize_edges(uint32_t edges) noexcept {
+            const bool h = (edges & (nao::shell::WindowResizeLeft | nao::shell::WindowResizeRight)) != 0;
+            const bool v = (edges & (nao::shell::WindowResizeTop | nao::shell::WindowResizeBottom)) != 0;
+            if (h && v) {
+                const bool nw_se =
+                    ((edges & nao::shell::WindowResizeLeft) && (edges & nao::shell::WindowResizeTop)) ||
+                    ((edges & nao::shell::WindowResizeRight) && (edges & nao::shell::WindowResizeBottom));
+                return nw_se ? nao::render::CursorStyle::ResizeDiagonalNWSE
+                             : nao::render::CursorStyle::ResizeDiagonalNESW;
+            }
+            if (h) {
+                return nao::render::CursorStyle::ResizeHorizontal;
+            }
+            if (v) {
+                return nao::render::CursorStyle::ResizeVertical;
+            }
+            return nao::render::CursorStyle::Arrow;
+        }
     } // namespace
 
     AppController::AppController(RuntimeFlags& flags)
@@ -560,7 +579,11 @@ namespace nao::app {
         top_bar_->draw(layout_.top_bar, clock_, bat_);
         bottom_bar_->draw(layout_.bottom_bar, layout_.app_slots);
         window_controller_.draw(screen_w_, screen_h_);
-        cursor_->draw(pointer_x_, pointer_y_);
+        if (cursor_) {
+            const uint32_t resize_edges = window_controller_.hover_resize_edges(pointer_x_, pointer_y_);
+            cursor_->set_style(cursor_style_for_resize_edges(resize_edges));
+            cursor_->draw(pointer_x_, pointer_y_);
+        }
         display_->present_frame();
     }
 

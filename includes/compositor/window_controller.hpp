@@ -1,9 +1,11 @@
 #pragma once
 
 #include "compositor/window.hpp"
+#include "compositor/window_actions.hpp"
 #include "compositor/window_priority.hpp"
 #include "model/shell_layout.hpp"
 
+#include <cstdint>
 #include <memory>
 #include <string>
 #include <string_view>
@@ -33,6 +35,8 @@ namespace nao::shell {
         bool has_any_visible_window() const noexcept;
         bool has_any_open_popup() const noexcept;
         bool contains_any_open_popup(double px, double py) const noexcept;
+        uint32_t active_resize_edges() const noexcept;
+        uint32_t hover_resize_edges(double px, double py) const noexcept;
 
         bool handle_pointer_move(double px, double py);
         bool handle_pointer_press(double px, double py);
@@ -52,6 +56,11 @@ namespace nao::shell {
             int offset_y = 0;
         };
 
+        struct ResizeDragState {
+            Window* window = nullptr;
+            WindowResizeState state{};
+        };
+
         void bring_to_front(size_t index) noexcept;
         void sync_focus_flags() noexcept;
         int find_index(std::string_view id) const noexcept;
@@ -62,6 +71,7 @@ namespace nao::shell {
         std::vector<std::unique_ptr<Window>> windows_;
         Window* active_capture_window_ = nullptr;
         DragState drag_state_{};
+        ResizeDragState resize_drag_{};
         WindowPriorityManager priority_manager_{};
     };
 } // namespace nao::shell

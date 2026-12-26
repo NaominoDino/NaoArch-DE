@@ -1,9 +1,11 @@
+// src/render/cursor_renderer.cpp
 #include "render/cursor_renderer.hpp"
 #include "render/cursor_shaders.hpp"
 #include "render/geometry/cursor_mesh.hpp"
 #include "render/gl_program.hpp"
 
 #include <algorithm>
+#include <vector>
 
 namespace nao::render {
     CursorRenderer::CursorRenderer(int screen_w, int screen_h)
@@ -40,11 +42,30 @@ namespace nao::render {
         pos_loc_ = glGetAttribLocation(program_, "a_pos");
         color_loc_ = glGetUniformLocation(program_, "u_color");
 
-        const float empty[24]{};
+        constexpr std::size_t kInitialBytes = 256 * sizeof(float);
         glGenBuffers(1, &vbo_);
         glBindBuffer(GL_ARRAY_BUFFER, vbo_);
-        glBufferData(GL_ARRAY_BUFFER, sizeof(empty), empty, GL_DYNAMIC_DRAW);
+        glBufferData(GL_ARRAY_BUFFER, static_cast<GLsizeiptr>(kInitialBytes), nullptr, GL_DYNAMIC_DRAW);
         glBindBuffer(GL_ARRAY_BUFFER, 0);
+        vbo_capacity_bytes_ = kInitialBytes;
+    }
+
+    void CursorRenderer::upload_and_draw(
+        const float* data,
+        std::size_t float_count,
+        GLsizei vertex_count
+    ) const {
+        if (data == nullptr || float_count == 0 || vertex_count <= 0) {
+            return;
+        }
+        const std::size_t bytes = float_count * sizeof(float);
+        if (bytes > vbo_capacity_bytes_) {
+            glBufferData(GL_ARRAY_BUFFER, static_cast<GLsizeiptr>(bytes), data, GL_DYNAMIC_DRAW);
+            vbo_capacity_bytes_ = bytes;
+        } else {
+            glBufferSubData(GL_ARRAY_BUFFER, 0, static_cast<GLsizeiptr>(bytes), data);
+        }
+        glDrawArrays(GL_TRIANGLES, 0, vertex_count);
     }
 
     void CursorRenderer::draw(double x, double y) const {
@@ -72,21 +93,47 @@ namespace nao::render {
         const float fx = static_cast<float>(x);
         const float fy = static_cast<float>(y);
 
-        // 1. Dark border/shadow pass
-        const auto border = geometry::build_arrow_tris(fx - 1.0f, fy - 1.0f, 1.15f, screen_w_, screen_h_);
-        if (color_loc_ >= 0) {
-            glUniform4f(color_loc_, 0.04f, 0.05f, 0.08f, 0.92f);
-        }
-        glBufferSubData(GL_ARRAY_BUFFER, 0, sizeof(border), border.data());
-        glDrawArrays(GL_TRIANGLES, 0, 12);
+        if (style_ == CursorStyle::Arrow) {
+            const auto border = geometry::build_arrow_tris(fx - 1.0f, fy - 1.0f, 1.15f, screen_w_, screen_h_);
+            if (color_loc_ >= 0) {
+                glUniform4f(color_loc_, 0.04f, 0.05f, 0.08f, 0.92f);
+            }
+            upload_and_draw(border.data(), border.size(), 12);
 
-        // 2. Crisp foreground cursor pass
-        const auto fill = geometry::build_arrow_tris(fx, fy, 1.0f, screen_w_, screen_h_);
-        if (color_loc_ >= 0) {
-            glUniform4f(color_loc_, 0.96f, 0.98f, 1.0f, 1.0f);
+            const auto fill = geometry::build_arrow_tris(fx, fy, 1.0f, screen_w_, screen_h_);
+            if (color_loc_ >= 0) {
+                glUniform4f(color_loc_, 0.96f, 0.98f, 1.0f, 1.0f);
+            }
+            upload_and_draw(fill.data(), fill.size(), 12);
+        } else {
+            auto build_for_style = [&](float ox, float oy, float scale) -> std::vector<float> {
+                switch (style_) {
+                    case CursorStyle::ResizeHorizontal:
+                        return geometry::build_resize_h_tris(ox, oy, scale, screen_w_, screen_h_);
+                    case CursorStyle::ResizeVertical:
+                        return geometry::build_resize_v_tris(ox, oy, scale, screen_w_, screen_h_);
+                    case CursorStyle::ResizeDiagonalNWSE:
+                        return geometry::build_resize_nwse_tris(ox, oy, scale, screen_w_, screen_h_);
+                    case CursorStyle::ResizeDiagonalNESW:
+                        return geometry::build_resize_nesw_tris(ox, oy, scale, screen_w_, screen_h_);
+                    case CursorStyle::Arrow:
+                        break;
+                }
+                return {};
+            };
+
+            const std::vector<float> shadow = build_for_style(fx + 1.0f, fy + 1.0f, 1.12f);
+            if (color_loc_ >= 0) {
+                glUniform4f(color_loc_, 0.04f, 0.05f, 0.08f, 0.92f);
+            }
+            upload_and_draw(shadow.data(), shadow.size(), static_cast<GLsizei>(shadow.size() / 2));
+
+            const std::vector<float> fill = build_for_style(fx, fy, 1.0f);
+            if (color_loc_ >= 0) {
+                glUniform4f(color_loc_, 0.96f, 0.98f, 1.0f, 1.0f);
+            }
+            upload_and_draw(fill.data(), fill.size(), static_cast<GLsizei>(fill.size() / 2));
         }
-        glBufferSubData(GL_ARRAY_BUFFER, 0, sizeof(fill), fill.data());
-        glDrawArrays(GL_TRIANGLES, 0, 12);
 
         if (pos_loc_ >= 0) {
             glDisableVertexAttribArray(static_cast<GLuint>(pos_loc_));
@@ -101,6 +148,7 @@ namespace nao::render {
             glDeleteBuffers(1, &vbo_);
             vbo_ = 0;
         }
+        vbo_capacity_bytes_ = 0;
         if (program_ != 0) {
             glDeleteProgram(program_);
             program_ = 0;

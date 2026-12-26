@@ -5,6 +5,12 @@
 #include <utility>
 
 namespace nao::shell {
+    namespace {
+        constexpr int kResizeMargin = 8;
+        constexpr int kMinWindowW = 320;
+        constexpr int kMinWindowH = 220;
+    } // namespace
+
     WindowController::WindowController(nao::model::Rect screen_bounds) noexcept
         : screen_bounds_(screen_bounds) {
         DesktopWorkArea area = priority_manager_.work_area();
@@ -30,6 +36,9 @@ namespace nao::shell {
         }
         if (drag_state_.window == win) {
             drag_state_ = {};
+        }
+        if (resize_drag_.window == win) {
+            resize_drag_ = {};
         }
     }
 
@@ -239,7 +248,90 @@ namespace nao::shell {
         return false;
     }
 
+    uint32_t WindowController::active_resize_edges() const noexcept {
+        if (!resize_drag_.state.active ||
+            resize_drag_.window == nullptr ||
+            !resize_drag_.window->visible() ||
+            resize_drag_.window->fullscreen()) {
+            return WindowResizeNone;
+        }
+        return resize_drag_.state.edges;
+    }
+
+    uint32_t WindowController::hover_resize_edges(double px, double py) const noexcept {
+        const uint32_t active_edges = active_resize_edges();
+        if (active_edges != WindowResizeNone) {
+            return active_edges;
+        }
+        if (contains_any_open_popup(px, py)) {
+            return WindowResizeNone;
+        }
+
+        for (auto it = windows_.rbegin(); it != windows_.rend(); ++it) {
+            const Window* win = it->get();
+            if (win == nullptr || !win->visible() || win->fullscreen()) {
+                continue;
+            }
+            const auto bar_hit = hit_test_window_control_bar(
+                px,
+                py,
+                win->bounds(),
+                win->control_bar_style()
+            );
+            const bool on_title_buttons =
+                (bar_hit == WindowControlAction::Minimize ||
+                 bar_hit == WindowControlAction::ToggleFullscreen ||
+                 bar_hit == WindowControlAction::Close);
+            if (on_title_buttons) {
+                return WindowResizeNone;
+            }
+
+            const uint32_t edges = hit_test_window_resize_edges(
+                win->bounds(),
+                px,
+                py,
+                kResizeMargin
+            );
+            if (edges != WindowResizeNone) {
+                return edges;
+            }
+
+            if (win->contains(px, py)) {
+                return WindowResizeNone;
+            }
+        }
+        return WindowResizeNone;
+    }
+
     bool WindowController::handle_pointer_move(double px, double py) {
+        if (resize_drag_.state.active) {
+            if (resize_drag_.window == nullptr ||
+                !resize_drag_.window->visible() ||
+                resize_drag_.window->fullscreen()) {
+                resize_drag_ = {};
+            } else {
+                const nao::model::Rect work = priority_manager_.work_area().screen_bounds.w > 0
+                    ? priority_manager_.work_area().usable_rect()
+                    : screen_bounds_;
+                const nao::model::Rect next = compute_window_resized_bounds(
+                    resize_drag_.state,
+                    px,
+                    py,
+                    kMinWindowW,
+                    kMinWindowH,
+                    work
+                );
+                const nao::model::Rect cur = resize_drag_.window->bounds();
+                if (next.x != cur.x || next.y != cur.y || next.w != cur.w || next.h != cur.h) {
+                    resize_drag_.window->set_bounds(next);
+                    if (auto* settings = dynamic_cast<SettingsWindow*>(resize_drag_.window)) {
+                        settings->rebuild_layout();
+                    }
+                }
+                return true;
+            }
+        }
+
         if (drag_state_.active) {
             if (drag_state_.window == nullptr ||
                 !drag_state_.window->visible() ||
@@ -301,18 +393,42 @@ namespace nao::shell {
                 continue;
             }
 
-            if (win->contains(px, py) && !win->fullscreen()) {
+            if (!win->fullscreen() && !contains_any_open_popup(px, py)) {
                 const auto bar_hit = hit_test_window_control_bar(
                     px,
                     py,
                     win->bounds(),
                     win->control_bar_style()
                 );
-                if (bar_hit == WindowControlAction::DragTitleBar) {
+                const uint32_t edges = hit_test_window_resize_edges(
+                    win->bounds(),
+                    px,
+                    py,
+                    kResizeMargin
+                );
+                const bool on_title_buttons =
+                    (bar_hit == WindowControlAction::Minimize ||
+                    bar_hit == WindowControlAction::ToggleFullscreen ||
+                    bar_hit == WindowControlAction::Close);
+
+                if (edges != WindowResizeNone && !on_title_buttons) {
+                    if (auto* settings = dynamic_cast<SettingsWindow*>(win)) {
+                        settings->handle_pointer_press(-1.0, -1.0);
+                    }
+                    drag_state_ = {};
+                    active_capture_window_ = nullptr;
+                    resize_drag_.window = win;
+                    begin_window_resize(resize_drag_.state, win->bounds(), px, py, edges);
+                    bring_to_front(idx);
+                    return true;
+                }
+
+                if (win->contains(px, py) && bar_hit == WindowControlAction::DragTitleBar) {
                     if (auto* settings = dynamic_cast<SettingsWindow*>(win)) {
                         // Close open dropdowns when starting a title-bar drag.
                         settings->handle_pointer_press(-1.0, -1.0);
                     }
+                    resize_drag_ = {};
                     drag_state_.active = true;
                     drag_state_.window = win;
                     drag_state_.offset_x = static_cast<int>(px) - win->bounds().x;
@@ -359,6 +475,7 @@ namespace nao::shell {
     }
 
     void WindowController::handle_pointer_release() noexcept {
+        resize_drag_ = {};
         drag_state_ = {};
         active_capture_window_ = nullptr;
         for (auto& win : windows_) {

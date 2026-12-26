@@ -171,3 +171,29 @@ All notable changes to **NaoArch-DE** are documented in this file.
 - Resolved missing `IconBoxSettingsWidget` and `open_icon_picker_popup` declarations and fixed `PageBuildContext` callback ordering in `SettingsWindow::make_page_context()`.
 - Fixed the `libpng` filler constant typo (`PNG_FILL_AFTER` -> `PNG_FILLER_AFTER`) in `IconPickerWidget`'s PNG loader.
 - Fixed the `naoarch-de` link failure (`undefined reference to symbol 'png_get_valid@@PNG16_0'`) by linking `libpng16`.
+
+
+## [0.1.0] - 2026-12-16
+
+### Added
+
+* **Window Border & Corner Drag-Resizing (`includes/compositor/window_actions.hpp`, `src/compositor/window_actions.cpp`)**:
+  * Added `WindowResizeEdges` bitmask (`WindowResizeNone`, `WindowResizeLeft`, `WindowResizeRight`, `WindowResizeTop`, `WindowResizeBottom`) and `WindowResizeState`.
+  * Added `hit_test_window_resize_edges()`, `begin_window_resize()`, and `compute_window_resized_bounds()` with minimum size clamping (`320x220`) and work-area bounds constraints.
+
+* **Resize Edge Queries (`includes/compositor/window_controller.hpp`, `src/compositor/window_controller.cpp`)**:
+  * Added `ResizeDragState` to `WindowController` (replacing file-local resize globals) and cleared transient resize state on window close/hide/minimize or pointer release.
+  * Added `active_resize_edges()` and `hover_resize_edges()` so hover and active resize edges are resolved above open popups while respecting title-bar control buttons (`Minimize`, `ToggleFullscreen`, `Close`) and fullscreen windows.
+
+* **Dynamic Resize Cursor Styles (`includes/render/cursor_renderer.hpp`, `src/render/cursor_renderer.cpp`, `includes/render/geometry/cursor_mesh.hpp`, `src/render/geometry/cursor_mesh.cpp`)**:
+  * Added `CursorStyle` (`Arrow`, `ResizeHorizontal`, `ResizeVertical`, `ResizeDiagonalNWSE`, `ResizeDiagonalNESW`) with `set_style()` / `style()`.
+  * Added NDC triangle builders for horizontal, vertical, and diagonal double-arrow resize cursors, and grew `CursorRenderer`'s dynamic VBO on demand in `upload_and_draw()`.
+
+### Changed
+
+* **`src/app/app_controller.cpp`**: Mapped `window_controller_.hover_resize_edges(pointer_x_, pointer_y_)` via `cursor_style_for_resize_edges()` and called `cursor_->set_style(...)` inside `render_frame()` prior to `cursor_->draw()`.
+
+### Fixed
+
+* Fixed border drag-resizing in DRM/KMS by routing edge/corner grabs ahead of title-bar drags and rebuilding `SettingsWindow` layouts on resize.
+* Fixed `WindowController::handle_pointer_press()` title-button guard to check `WindowControlAction::ToggleFullscreen` instead of the non-existent `Maximize` enumerator.
