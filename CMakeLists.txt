@@ -14,6 +14,7 @@ pkg_check_modules(NAO_DEPS REQUIRED IMPORTED_TARGET
     libinput
     libudev
     freetype2
+    libpng16
     x11
 )
 
@@ -50,6 +51,7 @@ add_executable(naoarch-de
     src/compositor/widgets/input_box.cpp
     src/compositor/widgets/settings.cpp
     src/compositor/widgets/slider.cpp
+    src/compositor/widgets/icon_picker.cpp
     # Platform
     src/platform/display.cpp
     src/platform/gbm_egl_context.cpp
@@ -78,6 +80,7 @@ add_executable(naoarch-de
     src/shell/bottom_bar/bottom_bar_painter.cpp
     src/shell/bottom_bar/bottom_bar_spatial.cpp
     src/shell/bottom_bar/bottom_bar.cpp
+    src/shell/bottom_bar/icon_scanner.cpp
 )
 
 target_compile_definitions(naoarch-de PRIVATE

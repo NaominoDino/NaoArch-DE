@@ -42,6 +42,7 @@ namespace nao::shell {
         std::string id;
         std::string label;
         std::string exec;
+        std::string icon;
         bool execution = true;
     };
 
@@ -68,6 +69,8 @@ namespace nao::shell {
 
         std::vector<AppEntryConfig>& app_entries;
         std::function<void()> notify_apps_changed;
+
+        std::function<void(const std::string& app_id, nao::model::Rect anchor)> open_icon_picker;
 
         std::function<void()> rebuild_layout;
     };

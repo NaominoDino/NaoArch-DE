@@ -134,6 +134,7 @@ namespace nao::shell {
             row_hover_.clear();
             capturing_widget_ = nullptr;
         }
+        icon_picker_.close();
         rebuild_layout();
     }
 
@@ -149,6 +150,7 @@ namespace nao::shell {
         scrollbar_drag_ = {};
         row_hover_.clear();
         capturing_widget_ = nullptr;
+        icon_picker_.close();
         rebuild_layout();
     }
 
@@ -172,6 +174,9 @@ namespace nao::shell {
     }
 
     bool SettingsWindow::has_open_dropdown() const noexcept {
+        if (icon_picker_.is_open()) {
+            return true;
+        }
         for (const auto* dd : dropdowns_) {
             if (dd != nullptr && dd->is_open()) {
                 return true;
@@ -181,6 +186,9 @@ namespace nao::shell {
     }
 
     bool SettingsWindow::contains_any_open_popup(double px, double py) const noexcept {
+        if (icon_picker_.contains(px, py)) {
+            return true;
+        }
         for (const auto* dd : dropdowns_) {
             if (dd != nullptr && dd->contains_popup(px, py)) {
                 return true;
@@ -206,6 +214,45 @@ namespace nao::shell {
                 input->set_focused(false);
             }
         });
+    }
+
+    void SettingsWindow::open_icon_picker_popup(const std::string& app_id, nao::model::Rect anchor) {
+        auto it = std::find_if(
+            app_entries_.begin(),
+            app_entries_.end(),
+            [&](const AppEntryConfig& e) { return e.id == app_id; }
+        );
+        const std::string exec_cmd = (it != app_entries_.end()) ? it->exec : std::string{};
+        const std::string current_icon = (it != app_entries_.end()) ? it->icon : std::string{};
+
+        close_other_dropdowns(nullptr);
+        clear_other_input_focus(nullptr);
+        capturing_widget_ = nullptr;
+        scrollbar_drag_ = {};
+
+        icon_picker_.open(
+            app_id,
+            exec_cmd,
+            current_icon,
+            anchor,
+            bounds_,
+            title_bar_height(),
+            [this](const std::string& target_id, const std::string& chosen_path) {
+                auto entry_it = std::find_if(
+                    app_entries_.begin(),
+                    app_entries_.end(),
+                    [&](const AppEntryConfig& e) { return e.id == target_id; }
+                );
+                if (entry_it != app_entries_.end()) {
+                    entry_it->icon = chosen_path;
+                    if (on_app_entries_changed_) {
+                        on_app_entries_changed_(app_entries_);
+                    }
+                }
+                schedule_or_rebuild();
+            }
+        );
+        schedule_or_rebuild();
     }
 
     PageBuildContext SettingsWindow::make_page_context(
@@ -244,6 +291,9 @@ namespace nao::shell {
                 if (on_app_entries_changed_) {
                     on_app_entries_changed_(app_entries_);
                 }
+            },
+            [this](const std::string& app_id, nao::model::Rect anchor) {
+                open_icon_picker_popup(app_id, anchor);
             },
             [this]() { schedule_or_rebuild(); }
         };
@@ -401,6 +451,12 @@ namespace nao::shell {
     bool SettingsWindow::handle_pointer_move(double px, double py) {
         RebuildGuard guard(handling_pointer_, pending_rebuild_, *this);
 
+        if (icon_picker_.is_open()) {
+            nav_hover_.clear();
+            row_hover_.clear();
+            return icon_picker_.handle_pointer_move(px, py);
+        }
+
         if (scrollbar_drag_.active) {
             set_scroll_y(compute_scrollbar_drag_scroll(
                 py,
@@ -473,6 +529,10 @@ namespace nao::shell {
 
     bool SettingsWindow::handle_pointer_press(double px, double py) {
         RebuildGuard guard(handling_pointer_, pending_rebuild_, *this);
+
+        if (icon_picker_.is_open()) {
+            return icon_picker_.handle_pointer_press(px, py);
+        }
 
         const bool in_win = contains(px, py);
         const bool in_popup = contains_any_open_popup(px, py);
@@ -582,6 +642,10 @@ namespace nao::shell {
     }
 
     bool SettingsWindow::handle_pointer_wheel(double delta_y) noexcept {
+        if (icon_picker_.is_open()) {
+            return icon_picker_.handle_pointer_wheel(delta_y);
+        }
+
         for (auto& widget : widgets_) {
             if (widget != nullptr && widget->is_open() && widget->handle_pointer_wheel(delta_y)) {
                 return true;
@@ -603,6 +667,10 @@ namespace nao::shell {
 
     bool SettingsWindow::handle_char(uint32_t codepoint) {
         RebuildGuard guard(handling_pointer_, pending_rebuild_, *this);
+        if (icon_picker_.handle_char(codepoint)) {
+            return true;
+        }
+
         for (auto& widget : widgets_) {
             if (auto* input = dynamic_cast<InputBoxSettingsWidget*>(widget.get())) {
                 if (input->focused() && input->handle_char(codepoint)) {
@@ -615,6 +683,10 @@ namespace nao::shell {
 
     bool SettingsWindow::handle_backspace() {
         RebuildGuard guard(handling_pointer_, pending_rebuild_, *this);
+        if (icon_picker_.handle_backspace()) {
+            return true;
+        }
+
         for (auto& widget : widgets_) {
             if (auto* input = dynamic_cast<InputBoxSettingsWidget*>(widget.get())) {
                 if (input->focused() && input->handle_backspace()) {
@@ -627,6 +699,10 @@ namespace nao::shell {
 
     bool SettingsWindow::handle_delete() {
         RebuildGuard guard(handling_pointer_, pending_rebuild_, *this);
+        if (icon_picker_.handle_delete()) {
+            return true;
+        }
+
         for (auto& widget : widgets_) {
             if (auto* input = dynamic_cast<InputBoxSettingsWidget*>(widget.get())) {
                 if (input->focused() && input->handle_delete()) {
@@ -639,6 +715,10 @@ namespace nao::shell {
 
     bool SettingsWindow::handle_move_cursor(int delta) {
         RebuildGuard guard(handling_pointer_, pending_rebuild_, *this);
+        if (icon_picker_.handle_move_cursor(delta)) {
+            return true;
+        }
+
         for (auto& widget : widgets_) {
             if (auto* input = dynamic_cast<InputBoxSettingsWidget*>(widget.get())) {
                 if (input->focused() && input->handle_move_cursor(delta)) {
@@ -651,6 +731,10 @@ namespace nao::shell {
 
     bool SettingsWindow::handle_submit() {
         RebuildGuard guard(handling_pointer_, pending_rebuild_, *this);
+        if (icon_picker_.handle_submit()) {
+            return true;
+        }
+
         for (auto& widget : widgets_) {
             if (auto* input = dynamic_cast<InputBoxSettingsWidget*>(widget.get())) {
                 if (input->focused() && input->handle_submit()) {
@@ -700,5 +784,21 @@ namespace nao::shell {
                 control_bar_style_,
             }
         );
+
+        if (visible_ && icon_picker_.is_open()) {
+            icon_picker_.draw(
+                screen_w,
+                screen_h,
+                rect_shader_,
+                font_atlas_.get(),
+                accent_color_,
+                border_color_,
+                row_bg_,
+                row_hover_bg_,
+                nav_active_bg_,
+                text_color_,
+                value_color_
+            );
+        }
     }
 } // namespace nao::shell

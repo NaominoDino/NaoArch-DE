@@ -96,6 +96,7 @@ namespace nao::app {
                 app.id,
                 app.label,
                 app.exec,
+                app.icon,
                 true
             });
         }
@@ -306,12 +307,16 @@ namespace nao::app {
                 nao::model::AppConfigItem kept = *it;
                 kept.label = entry.label;
                 kept.exec = entry.exec;
+                if (!entry.icon.empty()) {
+                    kept.icon = entry.icon;
+                }
                 next_apps.push_back(std::move(kept));
             } else {
                 nao::model::AppConfigItem added{};
                 added.id = entry.id;
                 added.label = entry.label;
                 added.exec = entry.exec;
+                added.icon = entry.icon;
                 next_apps.push_back(std::move(added));
             }
         }

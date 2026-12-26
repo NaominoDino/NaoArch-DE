@@ -3,6 +3,7 @@
 #include "compositor/hover.hpp"
 #include "compositor/views/settings/settings_common.hpp"
 #include "compositor/views/settings_window_shader.hpp"
+#include "compositor/widgets/icon_picker.hpp"
 #include "compositor/window.hpp"
 #include "interface/i_display_page.hpp"
 #include "interface/i_settings_page.hpp"
@@ -106,9 +107,12 @@ namespace nao::shell {
         bool pending_rebuild_ = false;
         bool bottom_bar_submenu_open_ = false;
 
+        IconPickerWidget icon_picker_;
+
         void register_default_pages();
         const ISettingsPageBuilder* find_page_builder(SettingsPage page) const noexcept;
         void schedule_or_rebuild();
+        void open_icon_picker_popup(const std::string& app_id, nao::model::Rect anchor);
         PageBuildContext make_page_context(const nao::model::Rect& pane, int row_h, int row_gap);
         void activate_setting_row(const std::string& key);
         void close_other_dropdowns(const IDropdownOption* keep_open) noexcept;

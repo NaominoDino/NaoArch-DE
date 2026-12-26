@@ -150,3 +150,24 @@ All notable changes to **NaoArch-DE** are documented in this file.
   - Updated battery state typing to `nao::platform::BatteryInfo` (`includes/platform/battery_info.hpp`).
   - Fixed `screen_h_` member references in `AppController` and included the DRM display header (`platform/drm_display.hpp`).
   - Wired DRM/KMS `KeyEvent` handling in `AppController::wire_drm_input()` to forward text, `Backspace`, `Delete`, arrow navigation, and `Enter` to `SettingsWindow` and trigger `needs_redraw_`.
+
+## [0.0.9] - 2026-12-26
+
+### Added
+- **App Icon Selector (`IconBoxSettingsWidget`)**: Added an interactive icon box in each row of the Settings **Bottom Bar -> Apps** page, positioned ahead of the `exec` input field, and wired `PageBuildContext::open_icon_picker` to launch the picker anchored to the icon box.
+- **Standalone `IconPickerWidget` (`includes/compositor/widgets/icon_picker.hpp`, `src/compositor/widgets/icon_picker.cpp`)**:
+  - Tile-grid icon picker popup with row-based mouse wheel scrolling, selection highlighting, and outside-click dismissal.
+  - Live app-specific search/filter bar (pre-seeded from the app's `exec` command stem with fallback to all candidates and a **Clear** button).
+  - Bottom custom icon path input field with UTF-8 typing, cursor movement, backspace/delete, Enter-to-apply, and an **Apply** button.
+  - Lazy GLES2 RGBA PNG texture cache (`libpng`) for tile thumbnails, with `SVG` / `?` text fallbacks for non-PNG or unreadable assets.
+- **Build Dependency**: Added `libpng16` to `pkg_check_modules(NAO_DEPS ...)` in `CMakeLists.txt` so `naoarch-de` links against `libpng`.
+
+### Changed
+- **`src/compositor/views/settings/bottom_bar/apps_page.cpp`**: Recalculated row control widths (`icon_x`, `input_x`, `input_w`) to accommodate the icon selector and updated new app entry initialization to include the `icon` field.
+- **`includes/compositor/views/settings/bottom_bar/app_widgets.hpp`**: Added `IconBoxSettingsWidget` with lifetime-guarded callbacks and hover/focus rendering.
+- **`includes/compositor/views/settings_window.hpp` & `src/compositor/views/settings_window.cpp`**: Delegated popup open/close, hit-testing, wheel scrolling, keyboard editing, and rendering to `IconPickerWidget`, triggering `on_app_entries_changed_` and layout rebuilds on selection for real-time bottom bar synchronization.
+
+### Fixed
+- Resolved missing `IconBoxSettingsWidget` and `open_icon_picker_popup` declarations and fixed `PageBuildContext` callback ordering in `SettingsWindow::make_page_context()`.
+- Fixed the `libpng` filler constant typo (`PNG_FILL_AFTER` -> `PNG_FILLER_AFTER`) in `IconPickerWidget`'s PNG loader.
+- Fixed the `naoarch-de` link failure (`undefined reference to symbol 'png_get_valid@@PNG16_0'`) by linking `libpng16`.
