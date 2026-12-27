@@ -1,13 +1,13 @@
-// includes/app/app_controller.hpp
 #pragma once
 
 #include "app/process_lifecycle.hpp"
 #include "compositor/views/settings_window.hpp"
+#include "compositor/widgets/taskbar_context_menu.hpp"
 #include "compositor/window_controller.hpp"
 #include "interface/i_display.hpp"
 #include "model/shell_layout.hpp"
-#include "platform/input_handler.hpp"
 #include "platform/battery_info.hpp"
+#include "platform/input_handler.hpp"
 #include "platform/power.hpp"
 #include "platform/x11_event_poller.hpp"
 #include "render/background_renderer.hpp"
@@ -15,6 +15,7 @@
 #include "render/font_atlas.hpp"
 #include "shell/bottom_bar/bottom_bar.hpp"
 #include "shell/bottom_bar/bottom_bar_config_loader.hpp"
+#include "shell/external_app_watcher.hpp"
 #include "shell/layout.hpp"
 #include "shell/shortcuts_config.hpp"
 #include "shell/top_bar.hpp"
@@ -31,11 +32,16 @@ namespace nao::app {
         explicit AppController(RuntimeFlags& flags);
         int run();
 
+        void upsert_top_bar_tray_item(const nao::shell::TopBarTrayItem& item);
+        void remove_top_bar_tray_item(const std::string& id);
+
     private:
         void sync_apps_from_entries(const std::vector<nao::shell::AppEntryConfig>& updated);
         void rebuild_taskbar_layout();
         void apply_screen_metrics(bool rebuild_settings);
         void handle_slot_click(const nao::model::AppSlot& slot, double px, double py);
+        void open_taskbar_context_menu(const nao::model::AppSlot& slot);
+        void handle_context_menu_action(const std::string& app_id, const std::string& item_id);
         void wire_drm_input();
         void render_frame();
 
@@ -69,6 +75,8 @@ namespace nao::app {
         std::unique_ptr<nao::shell::TopBar> top_bar_;
         std::unique_ptr<nao::shell::BottomBar> bottom_bar_;
         std::unique_ptr<nao::render::CursorRenderer> cursor_;
+        nao::shell::TaskbarContextMenu context_menu_;
+        nao::shell::ExternalAppWatcher external_watcher_;
         nao::shell::WindowController window_controller_{{0, 0, 1, 1}};
         nao::model::Rect settings_bounds_{};
 

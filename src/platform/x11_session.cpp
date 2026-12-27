@@ -147,7 +147,7 @@ std::string resolve_x11_display_for_reexec() {
         return ":" + std::to_string(new_display);
     }
 
-    return ":1";
+    return {};
 }
 
 std::string resolve_xauthority_for_reexec() {
@@ -212,8 +212,13 @@ void perform_reexec_with_target(nao::shell::RenderTargetBackend target, const ch
     if (target == nao::shell::RenderTargetBackend::DrmKms) {
         ::setenv("NAO_FORCE_DRM", "1", 1);
     } else {
-        ::setenv("NAO_FORCE_DRM", "0", 1);
         const std::string x11_display = resolve_x11_display_for_reexec();
+        if (x11_display.empty()) {
+            std::cerr << "[display] aborting X11 re-exec: no reachable X11 display\n" << std::flush;
+            return;
+        }
+
+        ::setenv("NAO_FORCE_DRM", "0", 1);
         ::setenv("DISPLAY", x11_display.c_str(), 1);
 
         const std::string x11_auth = resolve_xauthority_for_reexec();

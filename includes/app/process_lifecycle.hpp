@@ -1,6 +1,6 @@
-// includes/app/process_lifecycle.hpp
 #pragma once
 
+#include "interface/i_target_user.hpp"
 #include "platform/x11_session.hpp"
 
 #include <atomic>

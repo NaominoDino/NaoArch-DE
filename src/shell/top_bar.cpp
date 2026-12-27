@@ -6,6 +6,7 @@
 #include <algorithm>
 #include <stdexcept>
 #include <string>
+#include <utility>
 
 #ifndef NAO_DEFAULT_FONT_PATH
 #define NAO_DEFAULT_FONT_PATH "/usr/share/fonts/TTF/DejaVuSans.ttf"
@@ -16,6 +17,7 @@ namespace nao::shell {
 
     constexpr int kBatteryWidgetWidth = 136;
     constexpr int kTopBarFontPx = 14;
+    constexpr int kTrayGap = 8;
 
     } // namespace
 
@@ -50,6 +52,31 @@ namespace nao::shell {
     void TopBar::set_config(const TopBarConfig& config) noexcept {
         config_ = config;
         set_transparency(config_.transparency);
+    }
+
+    void TopBar::set_tray_items(std::vector<TopBarTrayItem> items) {
+        tray_items_ = std::move(items);
+    }
+
+    void TopBar::upsert_tray_item(const TopBarTrayItem& item) {
+        for (auto& existing : tray_items_) {
+            if (existing.id == item.id) {
+                existing = item;
+                return;
+            }
+        }
+        tray_items_.push_back(item);
+    }
+
+    void TopBar::remove_tray_item(const std::string& id) {
+        tray_items_.erase(
+            std::remove_if(
+                tray_items_.begin(),
+                tray_items_.end(),
+                [&](const TopBarTrayItem& it) { return it.id == id; }
+            ),
+            tray_items_.end()
+        );
     }
 
     void TopBar::set_transparency(int transparency_percent) noexcept {
@@ -198,6 +225,7 @@ namespace nao::shell {
         const int font_h = static_cast<int>(fh);
         const int font_y = pill_y + static_cast<int>((static_cast<float>(pill_h) - fh) * 0.5f);
 
+        int clock_right_edge = top_bar.x + 12;
         if (!clock_text.empty()) {
             const float measured_w = (font_atlas_ && font_atlas_->valid())
                 ? font_atlas_->measure_text_width(clock_text)
@@ -205,10 +233,68 @@ namespace nao::shell {
             const int clock_w = static_cast<int>(measured_w) + 16;
             draw_rect(top_bar.x + 12, pill_y, clock_w, pill_h, 0.18f, 0.24f, 0.34f, 0.92f * alpha_scale);
             draw_text(top_bar.x + 20, font_y, clock_text, RgbaColor{0.96f, 0.97f, 0.99f, 1.0f});
+            clock_right_edge = top_bar.x + 12 + clock_w;
         }
 
         const int bat_x = top_bar.x + top_bar.w - kBatteryWidgetWidth - 12;
         draw_battery_widget(bat_x, pill_y, pill_h, font_y, alpha_scale, battery);
+
+        // App-contributed tray items sit left of the battery, growing to the right.
+        struct MeasuredTray {
+            const TopBarTrayItem* item;
+            int w;
+        };
+        std::vector<MeasuredTray> visible_items;
+        visible_items.reserve(tray_items_.size());
+        int total_tray_w = 0;
+
+        for (const auto& item : tray_items_) {
+            if (!item.visible) {
+                continue;
+            }
+            int w = item.width;
+            if (w <= 0) {
+                const float text_w = (font_atlas_ && font_atlas_->valid() && !item.label.empty())
+                    ? font_atlas_->measure_text_width(item.label)
+                    : static_cast<float>(item.label.size() * (font_h + 1));
+                w = std::max(24, static_cast<int>(text_w) + 16);
+            }
+            total_tray_w += w;
+            visible_items.push_back(MeasuredTray{&item, w});
+        }
+
+        if (!visible_items.empty()) {
+            total_tray_w += kTrayGap * static_cast<int>(visible_items.size() - 1);
+            const int min_left_x = clock_right_edge + kTrayGap;
+            const int desired_start_x = bat_x - kTrayGap - total_tray_w;
+            int cursor_x = std::max(min_left_x, desired_start_x);
+
+            for (const auto& entry : visible_items) {
+                const int draw_w = std::min(entry.w, std::max(0, bat_x - kTrayGap - cursor_x));
+                if (draw_w <= 0) {
+                    break;
+                }
+                draw_rect(
+                    cursor_x,
+                    pill_y,
+                    draw_w,
+                    pill_h,
+                    entry.item->r,
+                    entry.item->g,
+                    entry.item->b,
+                    0.92f * alpha_scale
+                );
+                if (!entry.item->label.empty() && draw_w >= 16) {
+                    draw_text(
+                        cursor_x + 8,
+                        font_y,
+                        entry.item->label,
+                        RgbaColor{0.96f, 0.98f, 1.0f, 1.0f}
+                    );
+                }
+                cursor_x += entry.w + kTrayGap;
+            }
+        }
 
         glUseProgram(0);
         glDisable(GL_BLEND);

@@ -210,6 +210,8 @@ namespace nao::platform {
     }
 
     void X11Display::cleanup_egl() noexcept {
+        const bool server_alive = !io_error_occurred();
+
         if (egl_dpy_ != EGL_NO_DISPLAY) {
             eglMakeCurrent(egl_dpy_, EGL_NO_SURFACE, EGL_NO_SURFACE, EGL_NO_CONTEXT);
             if (egl_surf_ != EGL_NO_SURFACE) {
@@ -220,13 +222,17 @@ namespace nao::platform {
                 eglDestroyContext(egl_dpy_, egl_ctx_);
                 egl_ctx_ = EGL_NO_CONTEXT;
             }
-            eglTerminate(egl_dpy_);
+            if (server_alive) {
+                eglTerminate(egl_dpy_);
+            }
             egl_dpy_ = EGL_NO_DISPLAY;
         }
     }
 
     void X11Display::cleanup_x11() noexcept {
         if (dpy_ == nullptr) {
+            win_ = 0;
+            cmap_ = 0;
             return;
         }
 
@@ -234,11 +240,9 @@ namespace nao::platform {
             if (win_ != 0) {
                 XUnmapWindow(dpy_, win_);
                 XDestroyWindow(dpy_, win_);
-                win_ = 0;
             }
             if (cmap_ != 0) {
                 XFreeColormap(dpy_, cmap_);
-                cmap_ = 0;
             }
             XSync(dpy_, False);
             XCloseDisplay(dpy_);

@@ -74,6 +74,7 @@ namespace nao::app {
             {"sysinfo", "System Info", "assets/icons/info.png", "fastfetch", true},
             {"dolphin", "Dolphin", "org.kde.dolphin", "dolphin", false},
             {"firefox", "Firefox", "firefox", "firefox", false},
+            {"steam", "Steam", "steam", "steam", false},
             {"settings", "Settings", "assets/icons/settings.png", "", false}
         };
     }

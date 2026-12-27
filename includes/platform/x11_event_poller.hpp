@@ -2,6 +2,7 @@
 
 #include "compositor/window_controller.hpp"
 #include "model/shell_layout.hpp"
+#include "platform/input/input_events.hpp"
 #include "platform/x11_display.hpp"
 #include "render/font_atlas.hpp"
 #include "shell/bottom_bar/bottom_bar.hpp"
@@ -19,6 +20,7 @@ namespace nao::platform {
         std::function<void(const std::string& cmd)> on_launch_command;
         std::function<void()> on_escape;
         std::function<bool(uint32_t keysym, bool alt_pressed)> on_key_press;
+        KeyEventCallback on_key_event;
     };
 
     class X11EventPoller {

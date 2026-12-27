@@ -14,19 +14,27 @@ namespace nao::shell {
         const nao::model::Rect& screen_bounds
     ) noexcept {
         if (!state.fullscreen) {
-            state.restore_bounds = state.bounds;
-            state.has_restore_bounds = true;
+            if (state.bounds.w > 0 && state.bounds.h > 0) {
+                state.restore_bounds = state.bounds;
+                state.has_restore_bounds = true;
+            }
             if (screen_bounds.w > 0 && screen_bounds.h > 0) {
                 state.bounds = screen_bounds;
             }
             state.fullscreen = true;
             state.minimized = false;
             state.visible = true;
+            state.focused = true;
         } else {
-            if (state.has_restore_bounds) {
+            if (state.has_restore_bounds &&
+                state.restore_bounds.w > 0 &&
+                state.restore_bounds.h > 0) {
                 state.bounds = state.restore_bounds;
             }
             state.fullscreen = false;
+            state.minimized = false;
+            state.visible = true;
+            state.focused = true;
         }
     }
 
@@ -125,6 +133,9 @@ namespace nao::shell {
         }
 
         if (work_area.w > 0 && work_area.h > 0) {
+            if (next.x < work_area.x) {
+                next.x = work_area.x;
+            }
             if (next.y < work_area.y) {
                 const int diff = work_area.y - next.y;
                 next.y = work_area.y;
@@ -134,6 +145,12 @@ namespace nao::shell {
             }
             next.w = std::min(next.w, std::max(safe_min_w, work_area.w));
             next.h = std::min(next.h, std::max(safe_min_h, work_area.h));
+            if (next.x + next.w > work_area.x + work_area.w) {
+                next.x = std::max(work_area.x, work_area.x + work_area.w - next.w);
+            }
+            if (next.y + next.h > work_area.y + work_area.h) {
+                next.y = std::max(work_area.y, work_area.y + work_area.h - next.h);
+            }
         }
 
         return next;

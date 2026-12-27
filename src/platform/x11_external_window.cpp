@@ -7,6 +7,57 @@
 
 namespace nao::shell {
 
+namespace {
+
+int g_trapped_x_error = 0;
+
+int trap_x_error_handler(::Display* /*dpy*/, ::XErrorEvent* err) noexcept {
+    if (err != nullptr) {
+        g_trapped_x_error = err->error_code;
+    }
+    return 0;
+}
+
+void focus_x11_client(::Display* dpy, ::Window win) noexcept {
+    if (dpy == nullptr || win == 0) {
+        return;
+    }
+
+    g_trapped_x_error = 0;
+    auto prev_handler = ::XSetErrorHandler(trap_x_error_handler);
+
+    ::XRaiseWindow(dpy, win);
+    ::XSetInputFocus(dpy, win, RevertToParent, CurrentTime);
+
+    const ::Atom wm_protocols = ::XInternAtom(dpy, "WM_PROTOCOLS", True);
+    const ::Atom wm_take_focus = ::XInternAtom(dpy, "WM_TAKE_FOCUS", True);
+    ::Atom* protocols = nullptr;
+    int count = 0;
+
+    if (wm_protocols != None && wm_take_focus != None &&
+        ::XGetWMProtocols(dpy, win, &protocols, &count) != 0 && protocols != nullptr) {
+        for (int i = 0; i < count; ++i) {
+            if (protocols[i] == wm_take_focus) {
+                ::XEvent ev{};
+                ev.xclient.type = ClientMessage;
+                ev.xclient.window = win;
+                ev.xclient.message_type = wm_protocols;
+                ev.xclient.format = 32;
+                ev.xclient.data.l[0] = static_cast<long>(wm_take_focus);
+                ev.xclient.data.l[1] = CurrentTime;
+                ::XSendEvent(dpy, win, False, NoEventMask, &ev);
+                break;
+            }
+        }
+        ::XFree(protocols);
+    }
+
+    ::XSync(dpy, False);
+    ::XSetErrorHandler(prev_handler);
+}
+
+} // namespace
+
 X11ExternalWindow::X11ExternalWindow(
     std::string id,
     std::string title,
@@ -28,6 +79,13 @@ X11ExternalWindow::~X11ExternalWindow() noexcept {
     }
     dpy_ = nullptr;
     client_win_ = 0;
+}
+
+void X11ExternalWindow::focus_client() const noexcept {
+    if (!state_.visible || dpy_ == nullptr || client_win_ == 0) {
+        return;
+    }
+    focus_x11_client(dpy_, client_win_);
 }
 
 void X11ExternalWindow::sync_client_geometry() const noexcept {
@@ -100,6 +158,7 @@ void X11ExternalWindow::set_visible(bool visible) noexcept {
         if (visible) {
             ::XMapWindow(dpy_, client_win_);
             sync_client_geometry();
+            focus_client();
         } else {
             ::XUnmapWindow(dpy_, client_win_);
             ::XFlush(dpy_);
@@ -128,7 +187,9 @@ void X11ExternalWindow::toggle_fullscreen(const nao::model::Rect& screen_bounds)
             state_.bounds = saved_bounds_;
         }
     }
+    state_.focused = true;
     sync_client_geometry();
+    focus_client();
 }
 
 void X11ExternalWindow::close() noexcept {

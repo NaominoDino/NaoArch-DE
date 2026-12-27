@@ -5,6 +5,8 @@
 #include "platform/display.hpp"
 #include "platform/x11_display.hpp"
 #include "platform/x11_session.hpp"
+#include "platform/x11_external_window.hpp"
+#include "shell/external_app_watcher.hpp"
 
 #include <GLES2/gl2.h>
 #include <X11/keysym.h>
@@ -12,6 +14,7 @@
 
 #include <algorithm>
 #include <chrono>
+#include <csignal>
 #include <cstdlib>
 #include <exception>
 #include <iostream>
@@ -78,8 +81,8 @@ namespace nao::app {
         const uint32_t init_h = read_env_u32("NAO_TARGET_H", 720);
         const uint32_t init_hz = read_env_u32("NAO_TARGET_HZ", 60);
 
+        const char* env_display = std::getenv("DISPLAY");
         if (use_x11_) {
-            const char* env_display = std::getenv("DISPLAY");
             display_ = std::make_unique<nao::platform::X11Display>(
                 init_w,
                 init_h,
@@ -153,6 +156,26 @@ namespace nao::app {
         top_bar_ = std::make_unique<nao::shell::TopBar>(screen_w_, screen_h_, top_bar_cfg_);
         bottom_bar_ = std::make_unique<nao::shell::BottomBar>(screen_w_, screen_h_, apps_, bar_cfg_);
         cursor_ = std::make_unique<nao::render::CursorRenderer>(screen_w_, screen_h_);
+
+        if (use_x11_ && env_display != nullptr && env_display[0] != '\0') {
+            external_watcher_.set_x11_display_name(env_display);
+        }
+        external_watcher_.set_on_event([this](const nao::shell::ExternalAppEvent& ev) {
+            if (ev.kind == nao::shell::ExternalAppEvent::Kind::Opened) {
+                upsert_top_bar_tray_item(nao::shell::TopBarTrayItem{
+                    ev.app.id,
+                    ev.app.display_name,
+                    0,
+                    0.16f,
+                    0.34f,
+                    0.56f,
+                    true
+                });
+            } else {
+                remove_top_bar_tray_item(ev.app.id);
+            }
+        });
+        external_watcher_.poll();
 
         pointer_x_ = static_cast<double>(screen_w_) / 2.0;
         pointer_y_ = static_cast<double>(screen_h_) / 2.0;
@@ -249,6 +272,24 @@ namespace nao::app {
         window_controller_.add_window(std::move(settings_window_ptr));
         rebuild_taskbar_layout();
 
+        window_controller_.set_on_focus_changed([this](nao::shell::Window* focused) {
+            if (!use_x11_) {
+                return;
+            }
+            if (auto* ext = dynamic_cast<nao::shell::X11ExternalWindow*>(focused)) {
+                ext->focus_client();
+                return;
+            }
+            if (auto* x11_disp = dynamic_cast<nao::platform::X11Display*>(display_.get())) {
+                ::Display* dpy = x11_disp->x_display();
+                const ::Window win = x11_disp->x_window();
+                if (dpy != nullptr && win != 0 && !x11_disp->io_error_occurred()) {
+                    ::XSetInputFocus(dpy, win, RevertToParent, CurrentTime);
+                    ::XFlush(dpy);
+                }
+            }
+        });
+
         bottom_bar_->set_window_restore_resolver([this](const nao::model::AppSlot& slot) -> std::string {
             for (const auto& win : window_controller_.windows()) {
                 if (win == nullptr) {
@@ -304,6 +345,22 @@ namespace nao::app {
         } else {
             wire_drm_input();
         }
+    }
+
+    void AppController::upsert_top_bar_tray_item(const nao::shell::TopBarTrayItem& item) {
+        if (!top_bar_) {
+            return;
+        }
+        top_bar_->upsert_tray_item(item);
+        needs_redraw_.store(true, std::memory_order_relaxed);
+    }
+
+    void AppController::remove_top_bar_tray_item(const std::string& id) {
+        if (!top_bar_) {
+            return;
+        }
+        top_bar_->remove_tray_item(id);
+        needs_redraw_.store(true, std::memory_order_relaxed);
     }
 
     void AppController::sync_apps_from_entries(const std::vector<nao::shell::AppEntryConfig>& updated) {
@@ -411,6 +468,103 @@ namespace nao::app {
         }
     }
 
+    void AppController::open_taskbar_context_menu(const nao::model::AppSlot& slot) {
+        std::vector<nao::shell::TaskbarMenuItem> items;
+
+        std::string matched_win_id;
+        for (const auto& win : window_controller_.windows()) {
+            if (win == nullptr) {
+                continue;
+            }
+            if (win->id() == slot.id ||
+                contains_case_insensitive(win->id(), slot.id) ||
+                contains_case_insensitive(win->title(), slot.label) ||
+                contains_case_insensitive(win->title(), slot.id)) {
+                matched_win_id = win->id();
+                break;
+            }
+        }
+
+        const auto exec_it = app_exec_enabled_.find(slot.id);
+        const bool exec_enabled = (exec_it != app_exec_enabled_.end()) ? exec_it->second : true;
+
+        items.push_back(nao::shell::TaskbarMenuItem{
+            "launch",
+            "Launch",
+            exec_enabled && !slot.exec.empty(),
+            false
+        });
+
+        if (!matched_win_id.empty()) {
+            items.push_back(nao::shell::TaskbarMenuItem{"restore", "Focus / Restore", true, false});
+            items.push_back(nao::shell::TaskbarMenuItem{"close_win", "Close Window", true, true});
+        }
+
+        items.push_back(nao::shell::TaskbarMenuItem{
+            "toggle_exec",
+            exec_enabled ? "Disable Execution" : "Enable Execution",
+            true,
+            false
+        });
+
+        auto external_items = external_watcher_.build_menu_for_app(slot.id);
+        items.insert(items.end(), external_items.begin(), external_items.end());
+
+        context_menu_.open(
+            slot.id,
+            std::move(items),
+            slot.rect,
+            nao::model::Rect{0, 0, screen_w_, screen_h_},
+            [this](const std::string& app_id, const std::string& item_id) {
+                handle_context_menu_action(app_id, item_id);
+            }
+        );
+        bottom_bar_->set_hovered_slot({});
+        needs_redraw_.store(true, std::memory_order_relaxed);
+    }
+
+    void AppController::handle_context_menu_action(
+        const std::string& app_id,
+        const std::string& item_id
+    ) {
+        if (item_id == "launch") {
+            for (const auto& app : apps_) {
+                if (app.id == app_id && !app.exec.empty()) {
+                    launch_app_command(app.exec);
+                    break;
+                }
+            }
+        } else if (item_id == "restore") {
+            if (auto* win = window_controller_.find_window(app_id)) {
+                if (win->minimized() || !win->visible()) {
+                    window_controller_.show_window(app_id);
+                } else {
+                    window_controller_.focus_window(app_id);
+                }
+            }
+        } else if (item_id == "close_win") {
+            window_controller_.close_window(app_id);
+        } else if (item_id == "toggle_exec") {
+            const auto exec_it = app_exec_enabled_.find(app_id);
+            const bool cur_state = (exec_it != app_exec_enabled_.end()) ? exec_it->second : true;
+            const bool next_state = !cur_state;
+            app_exec_enabled_[app_id] = next_state;
+            for (auto& entry : app_entries_) {
+                if (entry.id == app_id) {
+                    entry.execution = next_state;
+                }
+            }
+        } else if (item_id == "hide_tray") {
+            remove_top_bar_tray_item(app_id);
+        } else if (item_id == "terminate_app") {
+            if (const auto* ext = external_watcher_.find_app(app_id); ext != nullptr && ext->pid > 0) {
+                ::kill(static_cast<pid_t>(ext->pid), SIGTERM);
+            }
+        }
+        rebuild_taskbar_layout();
+        needs_redraw_.store(true, std::memory_order_relaxed);
+    }
+
     void AppController::handle_slot_click(const nao::model::AppSlot& slot, double px, double py) {
         std::cout << "[click] id=" << slot.id
                 << " rect=(" << slot.rect.x << "," << slot.rect.y
@@ -418,6 +572,9 @@ namespace nao::app {
                 << " ptr=(" << px << "," << py << ")\n"
                 << std::flush;
 
+        if (context_menu_.is_open()) {
+            return;
+        }
         if (window_controller_.contains_any_open_popup(px, py)) {
             return;
         }
@@ -479,7 +636,13 @@ namespace nao::app {
             pointer_y_ = ev.y;
 
             if (ev.kind == nao::platform::PointerEvent::Kind::Move) {
-                const bool popup_open = window_controller_.has_any_open_popup();
+                if (context_menu_.handle_pointer_move(ev.x, ev.y)) {
+                    bottom_bar_->set_hovered_slot({});
+                    needs_redraw_.store(true, std::memory_order_relaxed);
+                    return;
+                }
+
+                const bool popup_open = window_controller_.has_any_open_popup() || context_menu_.is_open();
                 if (window_controller_.handle_pointer_move(ev.x, ev.y)) {
                     bottom_bar_->set_hovered_slot({});
                     needs_redraw_.store(true, std::memory_order_relaxed);
@@ -495,10 +658,32 @@ namespace nao::app {
                 needs_redraw_.store(true, std::memory_order_relaxed);
             } else if (ev.kind == nao::platform::PointerEvent::Kind::Press &&
                     ev.button == nao::platform::MouseButton::Left) {
+                if (context_menu_.is_open()) {
+                    const bool inside = context_menu_.handle_pointer_press(ev.x, ev.y);
+                    needs_redraw_.store(true, std::memory_order_relaxed);
+                    if (inside) {
+                        return;
+                    }
+                }
                 const bool popup_before = window_controller_.has_any_open_popup();
                 if (window_controller_.handle_pointer_press(ev.x, ev.y)) {
                     needs_redraw_.store(true, std::memory_order_relaxed);
                 } else if (popup_before) {
+                    needs_redraw_.store(true, std::memory_order_relaxed);
+                }
+            } else if (ev.kind == nao::platform::PointerEvent::Kind::Press &&
+                    ev.button == nao::platform::MouseButton::Right) {
+                const std::string hovered_id = find_hovered_slot_id(layout_.app_slots, ev.x, ev.y);
+                if (!hovered_id.empty()) {
+                    for (const auto& slot : layout_.app_slots) {
+                        if (slot.id == hovered_id) {
+                            open_taskbar_context_menu(slot);
+                            return;
+                        }
+                    }
+                }
+                if (context_menu_.is_open()) {
+                    context_menu_.close();
                     needs_redraw_.store(true, std::memory_order_relaxed);
                 }
             } else if (ev.kind == nao::platform::PointerEvent::Kind::Release &&
@@ -617,6 +802,35 @@ namespace nao::app {
                     rebuild_taskbar_layout();
                 }
                 return handled;
+            },
+            [this](const nao::platform::KeyEvent& ev) {
+                if (ev.state != nao::platform::KeyEvent::State::Pressed) {
+                    return;
+                }
+
+                if (auto* win = window_controller_.find_window("settings");
+                    win != nullptr && win->visible()) {
+                    if (auto* sw = dynamic_cast<nao::shell::SettingsWindow*>(win)) {
+                        bool handled = false;
+                        if (ev.keycode == KEY_BACKSPACE) {
+                            handled = sw->handle_backspace();
+                        } else if (ev.keycode == KEY_DELETE) {
+                            handled = sw->handle_delete();
+                        } else if (ev.keycode == KEY_LEFT) {
+                            handled = sw->handle_move_cursor(-1);
+                        } else if (ev.keycode == KEY_RIGHT) {
+                            handled = sw->handle_move_cursor(1);
+                        } else if (ev.keycode == KEY_ENTER || ev.keycode == KEY_KPENTER) {
+                            handled = sw->handle_submit();
+                        } else if (ev.codepoint != 0) {
+                            handled = sw->handle_char(ev.codepoint);
+                        }
+
+                        if (handled) {
+                            needs_redraw_.store(true, std::memory_order_relaxed);
+                        }
+                    }
+                }
             }
         };
 
@@ -648,11 +862,13 @@ namespace nao::app {
             const auto now = clock_type::now();
             if (now - last_status_poll >= std::chrono::seconds(1)) {
                 last_status_poll = now;
+                external_watcher_.poll();
                 const auto next_clock = power_.format_clock("%H:%M");
                 const auto next_bat = power_.read_battery();
                 if (next_clock != clock_ ||
                     next_bat.capacity != bat_.capacity ||
-                    next_bat.status != bat_.status) {
+                    next_bat.status != bat_.status ||
+                    needs_redraw_.exchange(false, std::memory_order_relaxed)) {
                     clock_ = next_clock;
                     bat_ = next_bat;
                     render_frame();

@@ -197,3 +197,21 @@ All notable changes to **NaoArch-DE** are documented in this file.
 
 * Fixed border drag-resizing in DRM/KMS by routing edge/corner grabs ahead of title-bar drags and rebuilding `SettingsWindow` layouts on resize.
 * Fixed `WindowController::handle_pointer_press()` title-button guard to check `WindowControlAction::ToggleFullscreen` instead of the non-existent `Maximize` enumerator.
+
+## [0.1.1] - 2026-12-27
+
+### Added
+- Added `FocusChangedCallback` and `set_on_focus_changed()` to `WindowController` (`includes/compositor/window_controller.hpp`, `src/compositor/window_controller.cpp`) to notify callers when the top visible window changes.
+- Added `X11ExternalWindow::focus_client()` (`includes/platform/x11_external_window.hpp`, `src/platform/x11_external_window.cpp`) with `XRaiseWindow`, `XSetInputFocus`, `WM_TAKE_FOCUS` `ClientMessage` dispatch, and a trapped `XSetErrorHandler` around `XSync` to prevent unmapped/destroyed X11 windows from aborting the compositor.
+
+### Changed
+- Updated `WindowController::sync_focus_flags()` (`src/compositor/window_controller.cpp`) to track `last_focused_window_`, guard against removed/hidden windows, and fire `on_focus_changed_` only on actual focus transitions.
+- Wired `window_controller_.set_on_focus_changed(...)` in `AppController` (`src/app/app_controller.cpp`) so focused `X11ExternalWindow` instances receive `focus_client()`, while non-external/settings windows return X11 input focus to `X11Display::x_window()`.
+- Updated `X11ExternalWindow::set_visible()` and `X11ExternalWindow::toggle_fullscreen()` (`src/platform/x11_external_window.cpp`) to preserve pre-fullscreen bounds, set `state_.focused = true`, sync client geometry, and re-apply X11 focus after state changes.
+- Updated `X11EventPoller::poll_events()` (`src/platform/x11_event_poller.cpp`) to stop stealing X11 input focus back to `display_.x_window()` on `Expose` and on clicks targeting visible `X11ExternalWindow` clients (including after Firefox/complex X11 fullscreen toggles).
+- Hardened `apply_window_toggle_fullscreen()` and `compute_window_resized_bounds()` (`src/compositor/window_actions.cpp`) with positive-bounds validation, `state.focused = true`, and full `work_area` edge clamping.
+
+### Fixed
+- Fixed keyboard input loss on external X11 applications (such as Firefox) after entering or exiting fullscreen mode.
+- Fixed click-to-focus routing between external X11 windows and internal compositor views (`SettingsWindow`).
+- Fixed window control-bar coordinate drift and edge-resize clamping across fullscreen/restore and move operations.

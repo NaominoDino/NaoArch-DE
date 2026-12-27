@@ -120,11 +120,34 @@ namespace nao::shell {
             }
         }
 
+        Window* new_focused = nullptr;
         for (size_t i = 0; i < windows_.size(); ++i) {
             if (windows_[i] == nullptr) {
                 continue;
             }
-            windows_[i]->set_focused(static_cast<int>(i) == top_visible_index);
+            const bool is_focused = (static_cast<int>(i) == top_visible_index);
+            windows_[i]->set_focused(is_focused);
+            if (is_focused) {
+                new_focused = windows_[i].get();
+            }
+        }
+
+        bool still_exists = false;
+        for (const auto& win : windows_) {
+            if (win != nullptr && win.get() == last_focused_window_) {
+                still_exists = true;
+                break;
+            }
+        }
+        if (!still_exists) {
+            last_focused_window_ = nullptr;
+        }
+
+        if (new_focused != last_focused_window_) {
+            last_focused_window_ = new_focused;
+            if (on_focus_changed_) {
+                on_focus_changed_(new_focused);
+            }
         }
     }
 

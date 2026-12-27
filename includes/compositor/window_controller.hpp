@@ -6,6 +6,7 @@
 #include "model/shell_layout.hpp"
 
 #include <cstdint>
+#include <functional>
 #include <memory>
 #include <string>
 #include <string_view>
@@ -14,8 +15,14 @@
 namespace nao::shell {
     class WindowController {
     public:
+        using FocusChangedCallback = std::function<void(Window* focused_window)>;
+
         WindowController() = default;
         explicit WindowController(nao::model::Rect screen_bounds) noexcept;
+
+        void set_on_focus_changed(FocusChangedCallback callback) noexcept {
+            on_focus_changed_ = std::move(callback);
+        }
 
         void set_screen_bounds(const nao::model::Rect& screen_bounds) noexcept;
         const nao::model::Rect& screen_bounds() const noexcept { return screen_bounds_; }
@@ -73,5 +80,7 @@ namespace nao::shell {
         DragState drag_state_{};
         ResizeDragState resize_drag_{};
         WindowPriorityManager priority_manager_{};
+        FocusChangedCallback on_focus_changed_{};
+        Window* last_focused_window_ = nullptr;
     };
 } // namespace nao::shell

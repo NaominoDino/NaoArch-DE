@@ -51,6 +51,7 @@ add_executable(naoarch-de
     src/compositor/widgets/input_box.cpp
     src/compositor/widgets/settings.cpp
     src/compositor/widgets/slider.cpp
+    src/compositor/widgets/taskbar_context_menu.cpp
     src/compositor/widgets/icon_picker.cpp
     # Platform
     src/platform/display.cpp
@@ -72,6 +73,7 @@ add_executable(naoarch-de
     # // geometry
     src/render/geometry/cursor_mesh.cpp
     # Shell
+    src/shell/external_app_watcher.cpp
     src/shell/layout.cpp
     src/shell/shortcuts_config.cpp
     src/shell/top_bar.cpp

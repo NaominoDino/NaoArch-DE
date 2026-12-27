@@ -29,6 +29,7 @@ public:
     X11ExternalWindow& operator=(X11ExternalWindow&&) = delete;
 
     ::Window client_window() const noexcept { return client_win_; }
+    void focus_client() const noexcept;
 
     void set_bounds(const nao::model::Rect& bounds) noexcept override;
     void set_visible(bool visible) noexcept override;
