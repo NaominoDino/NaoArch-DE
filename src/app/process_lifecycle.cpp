@@ -4,6 +4,7 @@
 #include <csignal>
 #include <cstdlib>
 #include <cstring>
+#include <filesystem>
 #include <grp.h>
 #include <iostream>
 #include <mutex>
@@ -12,6 +13,8 @@
 #include <sys/wait.h>
 #include <unistd.h>
 #include <vector>
+
+namespace fs = std::filesystem;
 
 namespace nao::app {
     namespace {
@@ -39,6 +42,34 @@ namespace nao::app {
             g_spawned_pids.push_back(pid);
         }
 
+        void apply_user_audio_env(const std::string& runtime_dir) noexcept {
+            if (runtime_dir.empty()) {
+                return;
+            }
+
+            std::error_code ec;
+            const std::string pulse_sock = runtime_dir + "/pulse/native";
+            const std::string pipewire_sock = runtime_dir + "/pipewire-0";
+
+            const std::string pulse_server = "unix:" + pulse_sock;
+            ::setenv("PULSE_SERVER", pulse_server.c_str(), 1);
+            ::setenv("PIPEWIRE_RUNTIME_DIR", runtime_dir.c_str(), 1);
+
+            if (fs::exists(pipewire_sock, ec)) {
+                ::setenv("PIPEWIRE_REMOTE", "pipewire-0", 1);
+            } else {
+                ::unsetenv("PIPEWIRE_REMOTE");
+            }
+
+            if (!fs::exists(pipewire_sock, ec) && !fs::exists(pulse_sock, ec)) {
+                std::cerr << "AudioEnv: sockets not yet present in " << runtime_dir
+                          << ", keeping socket-activation env\n";
+            }
+
+            ::unsetenv("PIPEWIRE_NODE");
+            ::unsetenv("PULSE_SINK");
+        }
+
         void prepare_child_session(const TargetUser& user) {
             if (!user.valid) {
                 return;
@@ -63,9 +94,19 @@ namespace nao::app {
             }
 
             const std::string runtime_dir = "/run/user/" + std::to_string(user.uid);
-            const std::string bus_addr = "unix:path=" + runtime_dir + "/bus";
+            const std::string bus_path = runtime_dir + "/bus";
+            std::error_code ec;
+
             ::setenv("XDG_RUNTIME_DIR", runtime_dir.c_str(), 1);
-            ::setenv("DBUS_SESSION_BUS_ADDRESS", bus_addr.c_str(), 0);
+            if (fs::exists(bus_path, ec)) {
+                const std::string bus_addr = "unix:path=" + bus_path;
+                ::setenv("DBUS_SESSION_BUS_ADDRESS", bus_addr.c_str(), 1);
+            } else {
+                ::unsetenv("DBUS_SESSION_BUS_ADDRESS");
+            }
+
+            apply_user_audio_env(runtime_dir);
+
             if (!user.home.empty()) {
                 ::setenv("HOME", user.home.c_str(), 1);
             }

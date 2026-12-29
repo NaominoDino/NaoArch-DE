@@ -347,6 +347,12 @@ namespace nao::platform {
                     pointer_x = static_cast<double>(ev.xmotion.x);
                     pointer_y = static_cast<double>(ev.xmotion.y);
 
+                    if (callbacks.on_pointer_move && callbacks.on_pointer_move(pointer_x, pointer_y)) {
+                        bottom_bar.set_hovered_slot({});
+                        needs_redraw.store(true, std::memory_order_relaxed);
+                        break;
+                    }
+
                     const bool popup_open = window_controller.has_any_open_popup();
                     if (window_controller.handle_pointer_move(pointer_x, pointer_y)) {
                         bottom_bar.set_hovered_slot({});
@@ -370,6 +376,12 @@ namespace nao::platform {
                     pointer_y = static_cast<double>(ev.xbutton.y);
 
                     if (ev.xbutton.button == Button1) {
+                        if (callbacks.on_pointer_press && callbacks.on_pointer_press(pointer_x, pointer_y)) {
+                            bottom_bar.set_hovered_slot({});
+                            needs_redraw.store(true, std::memory_order_relaxed);
+                            break;
+                        }
+
                         const auto* clicked_ext =
                             find_top_external_window_at(window_controller, pointer_x, pointer_y);
 
@@ -419,10 +431,20 @@ namespace nao::platform {
                     } else if (ev.xbutton.button == Button3) {
                         needs_redraw.store(true, std::memory_order_relaxed);
                     } else if (ev.xbutton.button == Button4) {
+                        if (callbacks.on_pointer_wheel &&
+                            callbacks.on_pointer_wheel(1.0, pointer_x, pointer_y)) {
+                            needs_redraw.store(true, std::memory_order_relaxed);
+                            break;
+                        }
                         if (window_controller.handle_pointer_wheel(1.0)) {
                             needs_redraw.store(true, std::memory_order_relaxed);
                         }
                     } else if (ev.xbutton.button == Button5) {
+                        if (callbacks.on_pointer_wheel &&
+                            callbacks.on_pointer_wheel(-1.0, pointer_x, pointer_y)) {
+                            needs_redraw.store(true, std::memory_order_relaxed);
+                            break;
+                        }
                         if (window_controller.handle_pointer_wheel(-1.0)) {
                             needs_redraw.store(true, std::memory_order_relaxed);
                         }
@@ -434,6 +456,9 @@ namespace nao::platform {
                     pointer_x = static_cast<double>(ev.xbutton.x);
                     pointer_y = static_cast<double>(ev.xbutton.y);
                     if (ev.xbutton.button == Button1) {
+                        if (callbacks.on_pointer_release) {
+                            callbacks.on_pointer_release();
+                        }
                         window_controller.handle_pointer_release();
                         needs_redraw.store(true, std::memory_order_relaxed);
                     }

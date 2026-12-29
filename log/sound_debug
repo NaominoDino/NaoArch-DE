@@ -1,0 +1,49 @@
+[naomi@naomi log]$ wpctl status
+PipeWire 'pipewire-0' [1.6.12, naomi@naomi, cookie:361173661]
+ └─ Clients:
+        32. pipewire                            [1.6.12, naomi@naomi, pid:896]
+        38. WirePlumber [client]                [1.6.12, naomi@naomi, pid:1080]
+        47. WirePlumber                         [1.6.12, naomi@naomi, pid:1080]
+        55. wpctl                               [1.6.12, naomi@naomi, pid:4480]
+        64. xdg-desktop-portal                  [1.6.12, naomi@naomi, pid:1628]
+
+Audio
+ ├─ Devices:
+ │
+ ├─ Sinks:
+ │  *   48. Üres kimenet                       [vol: 1.00]
+ │
+ ├─ Sources:
+ │
+ ├─ Filters:
+ │
+ └─ Streams:
+
+Video
+ ├─ Devices:
+ │
+ ├─ Sinks:
+ │
+ ├─ Sources:
+ │
+ ├─ Filters:
+ │
+ └─ Streams:
+
+Settings
+ └─ Default Configured Devices:
+         0. Audio/Sink    alsa_output.pci-0000_06_00.6.analog-stereo
+
+[naomi@naomi log]$ pactl list sinks | head
+Sink #195
+        State: SUSPENDED
+        Name: auto_null
+        Description: Üres kimenet
+        Driver: PipeWire
+        Sample Specification: float32le 2ch 48000Hz
+        Channel Map: front-left,front-right
+        Owner Module: 4294967295
+        Mute: no
+        Volume: front-left: 65536 / 100% / 0,00 dB,   front-right: 65536 / 100% / 0,00 dB
+[naomi@naomi log]$
+

@@ -16,6 +16,8 @@ namespace nao::shell {
     namespace {
 
     constexpr int kBatteryWidgetWidth = 136;
+    constexpr int kBrightnessPillWidth = 88;
+    constexpr int kSoundPillWidth = 92;
     constexpr int kTopBarFontPx = 14;
     constexpr int kTrayGap = 8;
 
@@ -201,12 +203,90 @@ namespace nao::shell {
         draw_text(x + 8, font_y, bat_label, RgbaColor{1.0f, 1.0f, 1.0f, 1.0f});
     }
 
+    void TopBar::draw_brightness_pill(
+        int x,
+        int w,
+        int pill_y,
+        int pill_h,
+        int font_y,
+        float alpha_scale,
+        const nao::model::BrightnessState& state
+    ) const {
+        const float bg_r = state.popup_open ? 0.28f : (state.hovered ? 0.24f : 0.16f);
+        const float bg_g = state.popup_open ? 0.36f : (state.hovered ? 0.30f : 0.21f);
+        const float bg_b = state.popup_open ? 0.50f : (state.hovered ? 0.42f : 0.30f);
+
+        draw_rect(x, pill_y, w, pill_h, bg_r, bg_g, bg_b, 0.92f * alpha_scale);
+
+        const std::string label = state.available
+            ? ("BRI " + std::to_string(std::clamp(state.percent, 0, 100)) + "%")
+            : "BRI N/A";
+        if (w >= 16) {
+            draw_text(x + 8, font_y, label, RgbaColor{0.96f, 0.97f, 0.99f, 1.0f});
+        }
+    }
+
+    void TopBar::draw_sound_pill(
+        int x,
+        int w,
+        int pill_y,
+        int pill_h,
+        int font_y,
+        float alpha_scale,
+        const nao::model::SoundState& state
+    ) const {
+        float bg_r = state.popup_open ? 0.28f : (state.hovered ? 0.24f : 0.16f);
+        float bg_g = state.popup_open ? 0.36f : (state.hovered ? 0.30f : 0.21f);
+        float bg_b = state.popup_open ? 0.50f : (state.hovered ? 0.42f : 0.30f);
+        if (state.muted) {
+            bg_r = state.popup_open ? 0.58f : (state.hovered ? 0.50f : 0.40f);
+            bg_g = 0.20f;
+            bg_b = 0.24f;
+        }
+
+        draw_rect(x, pill_y, w, pill_h, bg_r, bg_g, bg_b, 0.92f * alpha_scale);
+
+        const std::string label = state.muted
+            ? "SND MUTE"
+            : ("SND " + std::to_string(std::clamp(state.volume_percent, 0, 100)) + "%");
+        if (w >= 16) {
+            draw_text(x + 8, font_y, label, RgbaColor{0.96f, 0.97f, 0.99f, 1.0f});
+        }
+    }
+
     void TopBar::draw(
         const nao::model::Rect& top_bar,
         const std::string& clock_text,
         const nao::platform::BatteryInfo& battery
     ) const {
+        TopBarBrightnessView disabled_bri{};
+        disabled_bri.enabled = false;
+        TopBarSoundView disabled_snd{};
+        disabled_snd.enabled = false;
+        draw(top_bar, clock_text, battery, disabled_bri, disabled_snd);
+    }
+
+    void TopBar::draw(
+        const nao::model::Rect& top_bar,
+        const std::string& clock_text,
+        const nao::platform::BatteryInfo& battery,
+        const TopBarBrightnessView& brightness
+    ) const {
+        TopBarSoundView disabled_snd{};
+        disabled_snd.enabled = false;
+        draw(top_bar, clock_text, battery, brightness, disabled_snd);
+    }
+
+    void TopBar::draw(
+        const nao::model::Rect& top_bar,
+        const std::string& clock_text,
+        const nao::platform::BatteryInfo& battery,
+        const TopBarBrightnessView& brightness,
+        const TopBarSoundView& sound
+    ) const {
         if (rect_program_ == 0 || vbo_ == 0 || top_bar.empty()) {
+            brightness_rect_ = {};
+            sound_rect_ = {};
             return;
         }
 
@@ -239,7 +319,38 @@ namespace nao::shell {
         const int bat_x = top_bar.x + top_bar.w - kBatteryWidgetWidth - 12;
         draw_battery_widget(bat_x, pill_y, pill_h, font_y, alpha_scale, battery);
 
-        // App-contributed tray items sit left of the battery, growing to the right.
+        int right_limit_x = bat_x;
+        if (brightness.enabled) {
+            const int avail_w = right_limit_x - kTrayGap - (clock_right_edge + kTrayGap);
+            const int bri_w = std::min(kBrightnessPillWidth, avail_w);
+            if (bri_w >= 24) {
+                const int bri_x = right_limit_x - kTrayGap - bri_w;
+                brightness_rect_ = nao::model::Rect{bri_x, pill_y, bri_w, pill_h};
+                draw_brightness_pill(bri_x, bri_w, pill_y, pill_h, font_y, alpha_scale, brightness.state);
+                right_limit_x = bri_x;
+            } else {
+                brightness_rect_ = {};
+            }
+        } else {
+            brightness_rect_ = {};
+        }
+
+        if (sound.enabled) {
+            const int avail_w = right_limit_x - kTrayGap - (clock_right_edge + kTrayGap);
+            const int snd_w = std::min(kSoundPillWidth, avail_w);
+            if (snd_w >= 24) {
+                const int snd_x = right_limit_x - kTrayGap - snd_w;
+                sound_rect_ = nao::model::Rect{snd_x, pill_y, snd_w, pill_h};
+                draw_sound_pill(snd_x, snd_w, pill_y, pill_h, font_y, alpha_scale, sound.state);
+                right_limit_x = snd_x;
+            } else {
+                sound_rect_ = {};
+            }
+        } else {
+            sound_rect_ = {};
+        }
+
+        // App-contributed tray items sit left of sound/brightness/battery, growing to the right.
         struct MeasuredTray {
             const TopBarTrayItem* item;
             int w;
@@ -266,11 +377,11 @@ namespace nao::shell {
         if (!visible_items.empty()) {
             total_tray_w += kTrayGap * static_cast<int>(visible_items.size() - 1);
             const int min_left_x = clock_right_edge + kTrayGap;
-            const int desired_start_x = bat_x - kTrayGap - total_tray_w;
+            const int desired_start_x = right_limit_x - kTrayGap - total_tray_w;
             int cursor_x = std::max(min_left_x, desired_start_x);
 
             for (const auto& entry : visible_items) {
-                const int draw_w = std::min(entry.w, std::max(0, bat_x - kTrayGap - cursor_x));
+                const int draw_w = std::min(entry.w, std::max(0, right_limit_x - kTrayGap - cursor_x));
                 if (draw_w <= 0) {
                     break;
                 }

@@ -8,6 +8,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <filesystem>
+#include <fstream>
 #include <iostream>
 #include <string>
 #include <sys/types.h>
@@ -72,6 +73,12 @@ int pick_free_display_num(const std::vector<int>& existing) {
 bool start_xorg_on_display(int display_num) {
     const std::string display_arg = ":" + std::to_string(display_num);
 
+    // Start X on the VT we are on now, so the logind session stays active
+    // (otherwise PipeWire loses access to the sound cards).
+    std::string tty;
+    std::ifstream("/sys/class/tty/tty0/active") >> tty;
+    const std::string vt_arg = tty.rfind("tty", 0) == 0 ? "vt" + tty.substr(3) : "";
+
     const pid_t pid = ::fork();
     if (pid < 0) {
         std::cerr << "[x11] fork() failed while starting Xorg on " << display_arg
@@ -80,16 +87,14 @@ bool start_xorg_on_display(int display_num) {
     }
 
     if (pid == 0) {
-        ::setsid();
-        ::execlp(
-            "Xorg",
-            "Xorg",
-            display_arg.c_str(),
-            "-nolisten",
-            "tcp",
-            "-noreset",
-            static_cast<char*>(nullptr)
-        );
+        // No setsid(): Xorg has to stay in this login session.
+        std::vector<const char*> args{"Xorg", display_arg.c_str()};
+        if (!vt_arg.empty()) {
+            args.push_back(vt_arg.c_str());
+            args.push_back("-keeptty");
+        }
+        args.insert(args.end(), {"-nolisten", "tcp", "-noreset", nullptr});
+        ::execvp("Xorg", const_cast<char* const*>(args.data()));
         _exit(127);
     }
 

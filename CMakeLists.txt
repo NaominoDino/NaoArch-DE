@@ -21,7 +21,16 @@ pkg_check_modules(NAO_DEPS REQUIRED IMPORTED_TARGET
 add_executable(naoarch-de
     src/main.cpp
     # App
+    src/app/app_controller_apps.cpp
+    src/app/app_controller_brightness.cpp
+    src/app/app_controller_display.cpp
+    src/app/app_controller_input_drm.cpp
+    src/app/app_controller_input_x11.cpp
+    src/app/app_controller_settings.cpp
+    src/app/app_controller_sound.cpp
+    src/app/app_controller_tray.cpp
     src/app/app_controller.cpp
+    src/app/process_audio_env.cpp
     src/app/process_lifecycle.cpp
     src/app/shell_config.cpp
     # Compositor
@@ -46,14 +55,17 @@ add_executable(naoarch-de
     # Config
     src/config/config_parse.cpp
     # // Widgets
+    src/compositor/widgets/brightness_widget.cpp
     src/compositor/widgets/checkbox.cpp
     src/compositor/widgets/dropdown.cpp
     src/compositor/widgets/input_box.cpp
     src/compositor/widgets/settings.cpp
     src/compositor/widgets/slider.cpp
+    src/compositor/widgets/sound_widget.cpp
     src/compositor/widgets/taskbar_context_menu.cpp
     src/compositor/widgets/icon_picker.cpp
     # Platform
+    src/platform/brightness_backend.cpp
     src/platform/display.cpp
     src/platform/gbm_egl_context.cpp
     src/platform/input_handler.cpp
@@ -83,6 +95,9 @@ add_executable(naoarch-de
     src/shell/bottom_bar/bottom_bar_spatial.cpp
     src/shell/bottom_bar/bottom_bar.cpp
     src/shell/bottom_bar/icon_scanner.cpp
+    # //top_bar
+    src/shell/top_bar/brightness_controller.cpp
+    src/shell/top_bar/sound_controller.cpp
 )
 
 target_compile_definitions(naoarch-de PRIVATE

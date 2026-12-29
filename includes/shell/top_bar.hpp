@@ -1,6 +1,8 @@
 #pragma once
 
+#include "model/brightness/brightness_state.hpp"
 #include "model/shell_layout.hpp"
+#include "model/sound/sound_popup_layout.hpp"
 #include "platform/battery_info.hpp"
 #include "render/font_atlas.hpp"
 #include "shared/transparency.hpp"
@@ -25,6 +27,16 @@ namespace nao::shell {
         bool visible = true;
     };
 
+    struct TopBarBrightnessView {
+        bool enabled = true;
+        nao::model::BrightnessState state{};
+    };
+
+    struct TopBarSoundView {
+        bool enabled = true;
+        nao::model::SoundState state{};
+    };
+
     class TopBar final : public ITransparencyConfigurable {
     public:
         TopBar(int screen_w, int screen_h);
@@ -45,6 +57,9 @@ namespace nao::shell {
         void remove_tray_item(const std::string& id);
         [[nodiscard]] const std::vector<TopBarTrayItem>& tray_items() const noexcept { return tray_items_; }
 
+        [[nodiscard]] const nao::model::Rect& brightness_rect() const noexcept { return brightness_rect_; }
+        [[nodiscard]] const nao::model::Rect& sound_rect() const noexcept { return sound_rect_; }
+
         void set_transparency(int transparency_percent) noexcept override;
         [[nodiscard]] int transparency() const noexcept override { return config_.transparency; }
 
@@ -52,6 +67,21 @@ namespace nao::shell {
             const nao::model::Rect& top_bar,
             const std::string& clock_text,
             const nao::platform::BatteryInfo& battery
+        ) const;
+
+        void draw(
+            const nao::model::Rect& top_bar,
+            const std::string& clock_text,
+            const nao::platform::BatteryInfo& battery,
+            const TopBarBrightnessView& brightness
+        ) const;
+
+        void draw(
+            const nao::model::Rect& top_bar,
+            const std::string& clock_text,
+            const nao::platform::BatteryInfo& battery,
+            const TopBarBrightnessView& brightness,
+            const TopBarSoundView& sound
         ) const;
 
     private:
@@ -72,12 +102,32 @@ namespace nao::shell {
             float alpha_scale,
             const nao::platform::BatteryInfo& battery
         ) const;
+        void draw_brightness_pill(
+            int x,
+            int w,
+            int pill_y,
+            int pill_h,
+            int font_y,
+            float alpha_scale,
+            const nao::model::BrightnessState& state
+        ) const;
+        void draw_sound_pill(
+            int x,
+            int w,
+            int pill_y,
+            int pill_h,
+            int font_y,
+            float alpha_scale,
+            const nao::model::SoundState& state
+        ) const;
         void cleanup() noexcept;
 
         int screen_w_ = 0;
         int screen_h_ = 0;
         TopBarConfig config_;
         std::vector<TopBarTrayItem> tray_items_;
+        mutable nao::model::Rect brightness_rect_{};
+        mutable nao::model::Rect sound_rect_{};
 
         GLuint rect_program_ = 0;
         GLint rect_pos_loc_ = -1;
