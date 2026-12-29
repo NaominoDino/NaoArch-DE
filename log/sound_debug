@@ -1,17 +1,19 @@
 [naomi@naomi log]$ wpctl status
-PipeWire 'pipewire-0' [1.6.12, naomi@naomi, cookie:361173661]
+
+pactl list sinks | head
+PipeWire 'pipewire-0' [1.6.12, naomi@naomi, cookie:1997810357]
  └─ Clients:
-        32. pipewire                            [1.6.12, naomi@naomi, pid:896]
-        38. WirePlumber [client]                [1.6.12, naomi@naomi, pid:1080]
-        47. WirePlumber                         [1.6.12, naomi@naomi, pid:1080]
-        55. wpctl                               [1.6.12, naomi@naomi, pid:4480]
-        64. xdg-desktop-portal                  [1.6.12, naomi@naomi, pid:1628]
+        33. pipewire                            [1.6.12, naomi@naomi, pid:897]
+        37. wpctl                               [1.6.12, naomi@naomi, pid:17762]
+        38. xdg-desktop-portal                  [1.6.12, naomi@naomi, pid:1183]
+        47. WirePlumber [client]                [1.6.12, naomi@naomi, pid:17580]
+        50. WirePlumber                         [1.6.12, naomi@naomi, pid:17580]
 
 Audio
  ├─ Devices:
  │
  ├─ Sinks:
- │  *   48. Üres kimenet                       [vol: 1.00]
+ │  *   52. Üres kimenet                       [vol: 0.68]
  │
  ├─ Sources:
  │
@@ -32,10 +34,8 @@ Video
 
 Settings
  └─ Default Configured Devices:
-         0. Audio/Sink    alsa_output.pci-0000_06_00.6.analog-stereo
-
-[naomi@naomi log]$ pactl list sinks | head
-Sink #195
+         0. Audio/Sink    auto_null
+Sink #622
         State: SUSPENDED
         Name: auto_null
         Description: Üres kimenet
@@ -44,6 +44,5 @@ Sink #195
         Channel Map: front-left,front-right
         Owner Module: 4294967295
         Mute: no
-        Volume: front-left: 65536 / 100% / 0,00 dB,   front-right: 65536 / 100% / 0,00 dB
+        Volume: front-left: 44564 /  68% / -10,05 dB,   front-right: 44564 /  68% / -10,05 dB
 [naomi@naomi log]$
-

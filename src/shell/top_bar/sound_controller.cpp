@@ -22,8 +22,9 @@ namespace nao::shell {
         struct Result {
             std::vector<Item> devices;
             std::string active_id;
-            int volume = -1;   // -1: unknown
-            int muted = -1;    // -1: unknown
+            int volume = -1;     // -1: unknown
+            int muted = -1;      // -1: unknown
+            bool from_server = false;
         };
 
         std::string trim(const std::string& s) {
@@ -66,7 +67,7 @@ namespace nao::shell {
             FILE* pipe = ::popen(wrap(cmd + " 2>/dev/null").c_str(), "r");
             if (!pipe) return out;
             std::array<char, 512> buf{};
-            while (std::fgets(buf.data(), buf.size(), pipe)) out += buf.data();
+            while (std::fgets(buf.data(), static_cast<int>(buf.size()), pipe)) out += buf.data();
             ::pclose(pipe);
             return out;
         }
@@ -75,6 +76,52 @@ namespace nao::shell {
             const bool ok = std::system(wrap(cmd + " >/dev/null 2>&1").c_str()) == 0;
             if (!ok) std::cerr << "[snd] failed: " << cmd << "\n";
             return ok;
+        }
+
+        bool probe_alsa_mixer(const std::string& card_idx, int& out_vol, bool& out_muted) {
+            const std::string cmd = card_idx.empty()
+                ? "amixer sget Master"
+                : ("amixer -c " + quote(card_idx) + " sget Master");
+            const std::string out = capture(cmd);
+            if (out.empty()) return false;
+
+            std::istringstream iss(out);
+            std::string line;
+            bool in_master = false;
+            bool found_any = false;
+
+            while (std::getline(iss, line)) {
+                const std::string t = trim(line);
+                if (t.rfind("Simple mixer control ", 0) == 0) {
+                    in_master = (t.find("'Master'") != std::string::npos);
+                    continue;
+                }
+                if (!in_master) continue;
+                if (t.rfind("Capture ", 0) == 0 || t.rfind("Capabilities:", 0) == 0) continue;
+
+                const auto pct = t.find('%');
+                if (pct != std::string::npos &&
+                    (t.find("Playback") != std::string::npos ||
+                     t.find("Mono:") != std::string::npos ||
+                     t.find("Front ") != std::string::npos)) {
+                    size_t start = pct;
+                    while (start > 0 && std::isdigit(static_cast<unsigned char>(t[start - 1]))) {
+                        --start;
+                    }
+                    if (start < pct) {
+                        out_vol = std::clamp(std::atoi(t.c_str() + start), 0, 100);
+                        found_any = true;
+                    }
+                }
+                if (t.find("[off]") != std::string::npos) {
+                    out_muted = true;
+                    found_any = true;
+                } else if (t.find("[on]") != std::string::npos) {
+                    out_muted = false;
+                    found_any = true;
+                }
+            }
+            return found_any;
         }
 
         Result probe_pactl() {
@@ -98,7 +145,7 @@ namespace nao::shell {
                 } else if (t.rfind("Description:", 0) == 0) {
                     res.devices.back().label = trim(t.substr(12));
                 } else if (is_default && t.rfind("Mute:", 0) == 0) {
-                    res.muted = trim(t.substr(5)) == "yes";
+                    res.muted = trim(t.substr(5)) == "yes" ? 1 : 0;
                 } else if (is_default && t.rfind("Volume:", 0) == 0) {
                     const auto pct = t.find('%');
                     const auto slash = t.rfind('/', pct);
@@ -107,6 +154,7 @@ namespace nao::shell {
                     }
                 }
             }
+            res.from_server = !res.devices.empty();
             return res;
         }
 
@@ -134,9 +182,10 @@ namespace nao::shell {
                 res.devices.push_back({id, label, is_default});
                 if (is_default) {
                     res.volume = static_cast<int>(std::atof(line.c_str() + vol + 5) * 100 + 0.5);
-                    res.muted = line.find("MUTED", vol) != std::string::npos;
+                    res.muted = line.find("MUTED", vol) != std::string::npos ? 1 : 0;
                 }
             }
+            res.from_server = !res.devices.empty();
             return res;
         }
 
@@ -152,9 +201,10 @@ namespace nao::shell {
                 if (open == std::string::npos || !digits(idx)) continue;
                 std::string label = dash == std::string::npos ? "card " + idx : line.substr(dash + 3);
                 const std::string node = "/dev/snd/controlC" + idx;
-                label += ::access(node.c_str(), R_OK | W_OK) == 0 ? " (not in PipeWire)" : " (no access)";
+                label += ::access(node.c_str(), R_OK | W_OK) == 0 ? " (ALSA)" : " (no access)";
                 res.devices.push_back({"hw:" + idx, label, false});
             }
+            res.from_server = false;
             return res;
         }
 
@@ -204,11 +254,38 @@ namespace nao::shell {
     bool SoundController::refresh_devices() {
         const Result res = discover();
         state_.devices = res.devices;
-        state_.active_device_id = res.active_id;
-        if (res.volume >= 0) state_.volume_percent = std::clamp(res.volume, 0, 100);
-        if (res.muted >= 0) state_.muted = res.muted == 1;
+
+        const bool has_pinned = !pinned_device_id_.empty();
+        const bool pinned_exists = has_pinned &&
+            std::any_of(state_.devices.begin(), state_.devices.end(),
+                         [&](const Item& d) { return d.id == pinned_device_id_; });
+
+        if (pinned_exists) {
+            state_.active_device_id = pinned_device_id_;
+        } else {
+            if (has_pinned) pinned_device_id_.clear();
+            state_.active_device_id = res.active_id;
+        }
+
+        for (auto& d : state_.devices) {
+            d.active = (d.id == state_.active_device_id);
+        }
+
+        if (!res.from_server && state_.active_device_id.rfind("hw:", 0) == 0) {
+            int alsa_vol = -1;
+            bool alsa_muted = false;
+            const std::string card_idx = state_.active_device_id.substr(3);
+            if (probe_alsa_mixer(card_idx, alsa_vol, alsa_muted)) {
+                if (alsa_vol >= 0) state_.volume_percent = alsa_vol;
+                state_.muted = alsa_muted;
+            }
+        } else {
+            if (res.volume >= 0) state_.volume_percent = std::clamp(res.volume, 0, 100);
+            if (res.muted >= 0) state_.muted = res.muted == 1;
+        }
+
         std::cerr << "[snd] refresh count=" << res.devices.size()
-                  << " active='" << res.active_id << "'\n";
+                  << " active='" << state_.active_device_id << "'\n";
         notify_state_changed();
         return !res.devices.empty();
     }
@@ -238,15 +315,28 @@ namespace nao::shell {
     }
 
     bool SoundController::set_active_device(const std::string& device_id) {
+        if (device_id.empty()) return false;
+
+        pinned_device_id_ = device_id;
+        state_.active_device_id = device_id;
+        for (auto& dev : state_.devices) {
+            dev.active = (dev.id == device_id);
+        }
+
         if (device_id.rfind("hw:", 0) == 0) {
-            // Kernel fallback entry: only selects which card amixer controls.
-            for (auto& dev : state_.devices) dev.active = dev.id == device_id;
-            state_.active_device_id = device_id;
+            int alsa_vol = -1;
+            bool alsa_muted = false;
+            if (probe_alsa_mixer(device_id.substr(3), alsa_vol, alsa_muted)) {
+                if (alsa_vol >= 0) state_.volume_percent = alsa_vol;
+                state_.muted = alsa_muted;
+            }
             notify_state_changed();
             return true;
         }
-        if (!apply_default_device_backend(device_id)) return false;
-        return refresh_devices();
+
+        (void)apply_default_device_backend(device_id);
+        notify_state_changed();
+        return true;
     }
 
     bool SoundController::set_volume(int percent, bool apply_backend) {

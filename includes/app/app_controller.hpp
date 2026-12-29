@@ -33,6 +33,7 @@
 #include "shell/top_bar/sound_controller.hpp"
 
 #include <atomic>
+#include <cstdint>
 #include <memory>
 #include <string>
 #include <unordered_map>
@@ -43,6 +44,14 @@ namespace nao::app {
     public:
         explicit AppController(RuntimeFlags& flags);
         int run();
+
+        void request_backend_switch(
+            nao::shell::RenderTargetBackend target,
+            uint32_t width,
+            uint32_t height,
+            uint32_t refresh_hz
+        ) noexcept;
+        void release_graphics_for_reexec() noexcept;
 
         void upsert_top_bar_tray_item(const nao::shell::TopBarTrayItem& item);
         void remove_top_bar_tray_item(const std::string& id);

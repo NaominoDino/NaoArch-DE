@@ -323,6 +323,53 @@ namespace nao::app {
         }
     }
 
+    void AppController::request_backend_switch(
+        nao::shell::RenderTargetBackend target,
+        uint32_t width,
+        uint32_t height,
+        uint32_t refresh_hz
+    ) noexcept {
+        if (target == active_target_) {
+            return;
+        }
+
+        const uint32_t w = width > 0 ? width : (display_ ? display_->width() : 1280);
+        const uint32_t h = height > 0 ? height : (display_ ? display_->height() : 720);
+        const uint32_t hz = refresh_hz > 0 ? refresh_hz : (display_ ? display_->refresh_hz() : 60);
+
+        sound_controller_.set_popup_open(false);
+        brightness_controller_.set_popup_open(false);
+        context_menu_.close();
+        if (auto* win = window_controller_.find_window("settings")) {
+            window_controller_.hide_window("settings");
+        }
+
+        flags_.reexec_width.store(w, std::memory_order_relaxed);
+        flags_.reexec_height.store(h, std::memory_order_relaxed);
+        flags_.reexec_hz.store(hz, std::memory_order_relaxed);
+        flags_.pending_render_target.store(target, std::memory_order_relaxed);
+        flags_.reexec_requested.store(true, std::memory_order_relaxed);
+        flags_.running.store(false, std::memory_order_relaxed);
+        needs_redraw_.store(false, std::memory_order_relaxed);
+    }
+
+    void AppController::release_graphics_for_reexec() noexcept {
+        sound_controller_.set_popup_open(false);
+        brightness_controller_.set_popup_open(false);
+        context_menu_.close();
+
+        x11_poller_.reset();
+        drm_input_.reset();
+        sound_popup_shader_.reset();
+        brightness_popup_shader_.reset();
+        cursor_.reset();
+        bottom_bar_.reset();
+        top_bar_.reset();
+        background_.reset();
+        font_atlas_.reset();
+        display_.reset();
+    }
+
     void AppController::upsert_top_bar_tray_item(const nao::shell::TopBarTrayItem& item) {
         nao::app::upsert_top_bar_tray_item(tray_ctx_, item);
     }
@@ -441,6 +488,9 @@ namespace nao::app {
     }
 
     void AppController::render_frame() {
+        if (!display_) {
+            return;
+        }
         glViewport(0, 0, screen_w_, screen_h_);
         glClearColor(0.06f, 0.08f, 0.11f, 1.0f);
         glClear(GL_COLOR_BUFFER_BIT);
@@ -498,7 +548,9 @@ namespace nao::app {
         }
 
         terminate_spawned_children();
-        if (use_x11_) {
+        const bool reexec_requested = flags_.reexec_requested.load(std::memory_order_relaxed);
+        const auto pending_target = flags_.pending_render_target.load(std::memory_order_relaxed);
+        if (use_x11_ && (!reexec_requested || pending_target == nao::shell::RenderTargetBackend::DrmKms)) {
             nao::platform::cleanup_x11_session();
         }
 

@@ -43,6 +43,7 @@ namespace nao::shell {
         ) const;
 
         nao::model::SoundState state_{};
+        std::string pinned_device_id_;
         StateChangedCallback on_state_changed_;
     };
 } // namespace nao::shell
