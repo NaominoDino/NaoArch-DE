@@ -309,15 +309,21 @@ namespace nao::platform {
                         const int x = std::max(0, (screen_w_ - w) / 2);
                         const int y = std::max(kTopBarReserve + 8, (screen_h_ - total_h) / 2);
 
+                        const nao::model::Rect initial_bounds{x, y, w, total_h};
                         window_controller.add_window(std::make_unique<nao::shell::X11ExternalWindow>(
                             win_id,
                             title,
-                            nao::model::Rect{x, y, w, total_h},
+                            initial_bounds,
                             dpy,
                             mapped,
                             font_atlas_
                         ));
                         window_controller.show_window(win_id);
+
+                        if (auto* win = window_controller.find_window(win_id)) {
+                            const nao::model::Rect applied = win->bounds();
+                            win->set_bounds(applied);
+                        }
 
                         if (display_.x_window() != 0) {
                             ::Window stack_wins[2] = {mapped, display_.x_window()};
@@ -398,6 +404,16 @@ namespace nao::platform {
                         }
 
                         if (!window_controller.contains_any_open_popup(pointer_x, pointer_y)) {
+                            if (clicked_ext != nullptr) {
+                                window_controller.focus_window(
+                                    make_external_window_id(clicked_ext->client_window())
+                                );
+                                clicked_ext->focus_client();
+                                bottom_bar.set_hovered_slot({});
+                                needs_redraw.store(true, std::memory_order_relaxed);
+                                break;
+                            }
+
                             bool inside_win = false;
                             for (const auto& win : window_controller.windows()) {
                                 if (win != nullptr && win->contains(pointer_x, pointer_y)) {

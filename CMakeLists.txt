@@ -74,6 +74,7 @@ add_executable(naoarch-de
     src/platform/x11_event_poller.cpp
     src/platform/x11_external_window.cpp
     src/platform/x11_session.cpp
+    src/platform/x11_window_stacking.cpp
     # //input
     src/platform/input/keyboard_input.cpp
     src/platform/input/pointer_input.cpp
