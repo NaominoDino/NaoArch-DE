@@ -4,6 +4,7 @@
 #include <algorithm>
 #include <cctype>
 #include <cerrno>
+#include <csignal>
 #include <chrono>
 #include <cstdlib>
 #include <cstring>
@@ -16,14 +17,12 @@
 #include <thread>
 #include <unistd.h>
 #include <vector>
+#include <X11/Xlib.h>
 
 namespace nao::platform {
 namespace {
 
 namespace fs = std::filesystem;
-
-pid_t g_spawned_xorg_pid = -1;
-int g_spawned_xorg_display = -1;
 
 bool has_x11_socket(int display_num) {
     std::error_code ec;
@@ -70,26 +69,20 @@ int pick_free_display_num(const std::vector<int>& existing) {
     return candidate;
 }
 
-bool start_xorg_on_display(int display_num) {
+// vt_arg empty: Xorg picks a free VT and switches to it by itself.
+bool start_xorg_on_display(int display_num, const std::string& vt_arg) {
     const std::string display_arg = ":" + std::to_string(display_num);
-
-    // Start X on the VT we are on now, so the logind session stays active
-    // (otherwise PipeWire loses access to the sound cards).
-    std::string tty;
-    std::ifstream("/sys/class/tty/tty0/active") >> tty;
-    const std::string vt_arg = tty.rfind("tty", 0) == 0 ? "vt" + tty.substr(3) : "";
 
     const pid_t pid = ::fork();
     if (pid < 0) {
-        std::cerr << "[x11] fork() failed while starting Xorg on " << display_arg
-                  << ": " << std::strerror(errno) << "\n" << std::flush;
+        std::cerr << "[x11] fork() failed: " << std::strerror(errno) << "\n" << std::flush;
         return false;
     }
 
     if (pid == 0) {
-        // No setsid(): Xorg has to stay in this login session.
         std::vector<const char*> args{"Xorg", display_arg.c_str()};
         if (!vt_arg.empty()) {
+            // Stay in this login session, so sound keeps working.
             args.push_back(vt_arg.c_str());
             args.push_back("-keeptty");
         }
@@ -98,30 +91,30 @@ bool start_xorg_on_display(int display_num) {
         _exit(127);
     }
 
-    g_spawned_xorg_pid = pid;
-    g_spawned_xorg_display = display_num;
-    std::cout << "[x11] launched Xorg on " << display_arg << " (pid=" << pid << ")\n" << std::flush;
+    std::cout << "[x11] launched Xorg " << display_arg << " " << vt_arg
+              << " (pid=" << pid << ")\n" << std::flush;
 
-    const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(4);
+    // The socket appears before the server is ready, so wait for a real connection.
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(10);
     while (std::chrono::steady_clock::now() < deadline) {
-        if (has_x11_socket(display_num)) {
-            return true;
-        }
-
         int status = 0;
-        const pid_t waited = ::waitpid(pid, &status, WNOHANG);
-        if (waited == pid) {
-            std::cerr << "[x11] Xorg on " << display_arg << " exited early\n" << std::flush;
-            g_spawned_xorg_pid = -1;
-            g_spawned_xorg_display = -1;
+        if (::waitpid(pid, &status, WNOHANG) != 0) { // exited (or already reaped)
+            std::cerr << "[x11] Xorg exited early, see the Xorg log\n" << std::flush;
             return false;
         }
-
+        if (has_x11_socket(display_num)) {
+            if (::Display* dpy = ::XOpenDisplay(display_arg.c_str())) {
+                ::XCloseDisplay(dpy);
+                // Kept in the environment so it survives execv().
+                ::setenv("NAO_XORG_PID", std::to_string(pid).c_str(), 1);
+                return true;
+            }
+        }
         std::this_thread::sleep_for(std::chrono::milliseconds(50));
     }
 
-    std::cerr << "[x11] timed out waiting for socket /tmp/.X11-unix/X"
-              << display_num << "\n" << std::flush;
+    ::kill(pid, SIGTERM);
+    ::waitpid(pid, nullptr, 0);
     return false;
 }
 
@@ -142,13 +135,15 @@ std::string resolve_x11_display_for_reexec() {
         return std::string(current_display);
     }
 
-    const std::vector<int> existing = list_existing_display_nums();
-    if (!existing.empty()) {
-        return ":" + std::to_string(existing.front());
-    }
+    // Never reuse another X server: it may be on a different VT.
+    const int new_display = pick_free_display_num(list_existing_display_nums());
 
-    const int new_display = pick_free_display_num(existing);
-    if (start_xorg_on_display(new_display)) {
+    std::string tty;
+    std::ifstream("/sys/class/tty/tty0/active") >> tty;
+    const bool have_vt = tty.rfind("tty", 0) == 0;
+
+    if ((have_vt && start_xorg_on_display(new_display, "vt" + tty.substr(3))) ||
+        start_xorg_on_display(new_display, "")) {
         return ":" + std::to_string(new_display);
     }
 
@@ -214,15 +209,18 @@ void perform_reexec_with_target(nao::shell::RenderTargetBackend target, const ch
         exe_path = "/proc/self/exe";
     }
 
+    std::string x11_display;
+    if (target != nao::shell::RenderTargetBackend::DrmKms) {
+        x11_display = resolve_x11_display_for_reexec();
+        if (x11_display.empty()) {
+            std::cerr << "[display] X11 failed to start, going back to DRM/KMS\n" << std::flush;
+            target = nao::shell::RenderTargetBackend::DrmKms;
+        }
+    }
+
     if (target == nao::shell::RenderTargetBackend::DrmKms) {
         ::setenv("NAO_FORCE_DRM", "1", 1);
     } else {
-        const std::string x11_display = resolve_x11_display_for_reexec();
-        if (x11_display.empty()) {
-            std::cerr << "[display] aborting X11 re-exec: no reachable X11 display\n" << std::flush;
-            return;
-        }
-
         ::setenv("NAO_FORCE_DRM", "0", 1);
         ::setenv("DISPLAY", x11_display.c_str(), 1);
 
@@ -245,32 +243,27 @@ void perform_reexec_with_target(nao::shell::RenderTargetBackend target, const ch
 }
 
 void cleanup_x11_session() noexcept {
-    if (g_spawned_xorg_pid > 0) {
-        ::kill(g_spawned_xorg_pid, SIGTERM);
-        for (int i = 0; i < 20; ++i) {
-            int status = 0;
-            if (::waitpid(g_spawned_xorg_pid, &status, WNOHANG) == g_spawned_xorg_pid) {
-                g_spawned_xorg_pid = -1;
-                break;
-            }
-            std::this_thread::sleep_for(std::chrono::milliseconds(25));
-        }
-        if (g_spawned_xorg_pid > 0) {
-            ::kill(g_spawned_xorg_pid, SIGKILL);
-            int status = 0;
-            ::waitpid(g_spawned_xorg_pid, &status, 0);
-            g_spawned_xorg_pid = -1;
-        }
+    const char* env = std::getenv("NAO_XORG_PID");
+    const pid_t pid = env != nullptr ? static_cast<pid_t>(std::atoi(env)) : -1;
+    if (pid <= 0) {
+        return; // we did not start this X server
     }
 
-    if (g_spawned_xorg_display > 0) {
-        std::error_code ec;
-        const fs::path sock_path = fs::path("/tmp/.X11-unix") / ("X" + std::to_string(g_spawned_xorg_display));
-        if (!has_x11_socket(g_spawned_xorg_display)) {
-            fs::remove(sock_path, ec);
+    ::kill(pid, SIGTERM);
+    bool gone = false;
+    for (int i = 0; i < 100 && !gone; ++i) {
+        int status = 0;
+        gone = ::waitpid(pid, &status, WNOHANG) != 0;
+        if (!gone) {
+            std::this_thread::sleep_for(std::chrono::milliseconds(50));
         }
-        g_spawned_xorg_display = -1;
     }
+    if (!gone) {
+        ::kill(pid, SIGKILL);
+        ::waitpid(pid, nullptr, 0);
+    }
+    ::unsetenv("NAO_XORG_PID");
+    ::unsetenv("DISPLAY");
 }
 
 } // namespace nao::platform

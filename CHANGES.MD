@@ -215,3 +215,20 @@ All notable changes to **NaoArch-DE** are documented in this file.
 - Fixed keyboard input loss on external X11 applications (such as Firefox) after entering or exiting fullscreen mode.
 - Fixed click-to-focus routing between external X11 windows and internal compositor views (`SettingsWindow`).
 - Fixed window control-bar coordinate drift and edge-resize clamping across fullscreen/restore and move operations.
+
+## [0.1.1] - 2026-12-30
+
+### Sound
+- **Audio Environment Preservation (`re-exec`)**: Added `nao::app::prepare_child_audio_env_and_drop_privs()` integration to preserve user audio/runtime environment variables (PipeWire/PulseAudio/ALSA, D-Bus, `XDG_RUNTIME_DIR`) when switching backends under `sudo`.
+- **Device Enumeration & Active Sink Tracking**:
+  - Logs discovered audio sinks on startup and backend switches (e.g., `[snd] refresh count=1 active='alsa_output.pci-0000_06_00.6.analog-stereo'`).
+  - Ensures audio output remains active across DRM/KMS ↔ X11 `re-exec` transitions without requiring manual re-initialization.
+- **Input/Feedback Coordination**: Verified pointer press logging (`[snd] press at ...`) aligns cleanly with UI settings triggers.
+
+### Brightness
+- **Backend-Safe Display Lifecycle**:
+  - Ensured `DrmDisplay` releases the front framebuffer and closes `drm_fd_` cleanly before `re-exec`, preparing the graphics pipeline for brightness/backlight control handoff between DRM/KMS and X11.
+- **Pending / Planned**:
+  - Add unified backlight sysfs discovery (`/sys/class/backlight/*`) with smooth stepping and percentage clamping.
+  - Persist brightness level across DRM/KMS ↔ X11 backend switches.
+  - Surface brightness slider and quick-toggle controls in the Settings view.

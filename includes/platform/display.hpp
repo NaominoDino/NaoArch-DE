@@ -40,6 +40,7 @@ namespace nao::platform {
         uint32_t connector_id_ = 0;
         uint32_t crtc_id_ = 0;
         drmModeModeInfo mode_{};
+        drmModeCrtc* saved_crtc_ = nullptr;  // console state, restored on exit
         std::vector<drmModeModeInfo> connector_modes_;
 
         uint32_t current_fb_id_ = 0;

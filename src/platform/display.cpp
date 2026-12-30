@@ -131,6 +131,13 @@ namespace nao::platform {
     }
 
     DrmDisplay::~DrmDisplay() {
+        if (saved_crtc_ != nullptr) {
+            // Put the text console back instead of leaving our last frame on screen.
+            drmModeSetCrtc(drm_fd_, saved_crtc_->crtc_id, saved_crtc_->buffer_id,
+                           saved_crtc_->x, saved_crtc_->y, &connector_id_, 1, &saved_crtc_->mode);
+            drmModeFreeCrtc(saved_crtc_);
+            saved_crtc_ = nullptr;
+        }
         gl_ctx_.reset();
         cleanup_drm();
     }
@@ -161,6 +168,7 @@ namespace nao::platform {
                 card_path_ = path;
                 connector_id_ = connected->connector_id;
                 crtc_id_ = crtc;
+                saved_crtc_ = drmModeGetCrtc(drm_fd_, crtc);
                 mode_ = pick_initial_mode(connected);
 
                 connector_modes_.clear();
